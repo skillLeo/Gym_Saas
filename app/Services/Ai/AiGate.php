@@ -175,9 +175,32 @@ class AiGate
             ->sum('estimated_cost_usd');
     }
 
-    public function remainingBudgetUsd(): float
+    /**
+     * What is left of the monthly budget, or NULL when there is no cap.
+     *
+     * Null rather than 0.0, and the distinction is the whole point. A cap of
+     * zero switches the cap OFF — that is what assertWithinLimits() above does
+     * (`$cap > 0 && $spent >= $cap`) and what the setting is documented to
+     * mean. This used to answer 0.0 for that state, which reads as "nothing
+     * left" and is the most reassuring possible description of the least safe
+     * state: a feature spending with no ceiling.
+     *
+     * AiUsageController already takes this care with the figure it sends to
+     * the admin screen, which renders the uncapped case as words ("with no
+     * spending cap set", "Nothing will stop this spending"). This method had
+     * no callers, which is the only reason the wrong answer never reached a
+     * screen — so it is fixed rather than left as a trap for whoever needs a
+     * remaining figure next.
+     */
+    public function remainingBudgetUsd(): ?float
     {
-        return max(0.0, $this->settings->monthlyCapUsd() - $this->monthToDateSpendUsd());
+        $cap = $this->settings->monthlyCapUsd();
+
+        if ($cap <= 0) {
+            return null;
+        }
+
+        return max(0.0, $cap - $this->monthToDateSpendUsd());
     }
 
     /**

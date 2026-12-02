@@ -274,29 +274,6 @@ export default function SettingsPage() {
             * `consent_required` is the state where they have it but have not
             * agreed yet — which is exactly when a toggle is useful.
             */}
-          {aiStatus && (aiStatus.available || aiStatus.consent_required) && (
-            <div className="flex items-center justify-between pt-4 border-t border-border-subtle">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-md bg-accent-surface flex items-center justify-center">
-                  <Camera size={15} className="text-accent" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-content-primary">{t('settings.aiFood')}</p>
-                  <p className="text-xs text-content-secondary">{t('settings.aiFood.desc')}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => handleAiConsentChange(aiStatus.consent_required)}
-                disabled={savingAi}
-                aria-pressed={!aiStatus.consent_required}
-                aria-label={t('settings.aiFood.toggle')}
-                className={`w-11 h-6 shrink-0 cursor-pointer rounded-full relative transition-all duration-200 disabled:opacity-60 ${!aiStatus.consent_required ? 'bg-accent' : 'bg-gray-200 dark:bg-white/20'}`}
-              >
-                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all duration-200 ${!aiStatus.consent_required ? 'left-6' : 'left-1'}`} />
-              </button>
-            </div>
-          )}
-
           {/* Language */}
           <div className="flex items-center justify-between pt-4 border-t border-border-subtle">
             <div className="flex items-center gap-3">
@@ -324,6 +301,46 @@ export default function SettingsPage() {
               ))}
             </div>
           </div>
+
+          {/*
+            * LAST IN THE CARD ON PURPOSE, and it used to sit above Language.
+            *
+            * This row appears only once /ai/status has answered, so it is
+            * inserted into a page the member is already looking at. Above
+            * Language, that insertion pushed the three language buttons down
+            * by 77-89 px about a second after the page painted — and a tap
+            * aimed at Español in that window landed on the paragraph that
+            * had moved into its place. A tester measured the shift at all
+            * three widths and caught one dead tap in five timing samples.
+            *
+            * Reserving the space instead would mean guessing: we do not know
+            * whether this row will appear at all until the request resolves,
+            * and a permanent gap for a row most members never see is worse.
+            * Appearing at the END of the card displaces nothing anybody is
+            * aiming at — only the static text of the cards below it.
+            */}
+          {aiStatus && (aiStatus.available || aiStatus.consent_required) && (
+            <div className="flex items-center justify-between pt-4 border-t border-border-subtle">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-md bg-accent-surface flex items-center justify-center">
+                  <Camera size={15} className="text-accent" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-content-primary">{t('settings.aiFood')}</p>
+                  <p className="text-xs text-content-secondary">{t('settings.aiFood.desc')}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => handleAiConsentChange(aiStatus.consent_required)}
+                disabled={savingAi}
+                aria-pressed={!aiStatus.consent_required}
+                aria-label={t('settings.aiFood.toggle')}
+                className={`w-11 h-6 shrink-0 cursor-pointer rounded-full relative transition-all duration-200 disabled:opacity-60 ${!aiStatus.consent_required ? 'bg-accent' : 'bg-gray-200 dark:bg-white/20'}`}
+              >
+                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all duration-200 ${!aiStatus.consent_required ? 'left-6' : 'left-1'}`} />
+              </button>
+            </div>
+          )}
         </div>
       </Card>
 

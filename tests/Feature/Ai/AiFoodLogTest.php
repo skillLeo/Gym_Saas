@@ -334,6 +334,118 @@ class AiFoodLogTest extends TestCase
             ->assertJsonPath('data.food_database_unavailable', false);
     }
 
+    /* ------------------------------------------- is the match flagged? */
+
+    /**
+     * A two-word food sharing ONE word with its match is uncertain.
+     *
+     * There was no test on `match_uncertain` at all, which is how this
+     * survived: the threshold was `overlap(...) < 0.5`, strictly less than,
+     * and one word of two is exactly 0.5. So every two-word label that shared
+     * a single word with its match was presented as a confident answer.
+     *
+     * The word that matches in these cases is always the generic half — bar,
+     * shake, fruit — and the word that does not is the half that says which
+     * food it is. A tester typed a brand name, was shown a different brand's
+     * candy bar at 462 kcal/100 g, and there was no caution anywhere on the
+     * row. It warned only when the model happened to answer
+     * `confidence: low`, so the same sentence warned on one run and not on
+     * the next.
+     */
+    public function test_a_match_sharing_only_half_the_words_is_flagged_as_uncertain(): void
+    {
+        $this->fakeAll(
+            ['food_found' => true, 'items' => [[
+                'label' => 'Snickers bar', 'search_name' => 'snickers bar', 'preparation' => 'unknown',
+                'quantity' => 1, 'unit' => 'piece', 'grams' => 52, 'confidence' => 'medium',
+            ]]],
+            usdaFoods: [[
+                'fdcId'       => 167975,
+                'description' => 'Candies, CARAMELLO Candy Bar',
+                'brandOwner'  => null,
+                'foodNutrients' => [['nutrientId' => 1008, 'value' => 462]],
+            ]],
+        );
+
+        $this->postJson('/api/ai/food-log/analyze', ['text' => 'a Snickers bar'])
+            ->assertOk()
+            ->assertJsonPath('data.items.0.usda_matches.0.name', 'Candies, CARAMELLO Candy Bar')
+            // `confidence` is medium, so this flag is the ONLY thing that can
+            // put a warning on the row. The review screen ORs the two.
+            ->assertJsonPath('data.items.0.confidence', 'medium')
+            ->assertJsonPath('data.items.0.match_uncertain', true);
+    }
+
+    /** The same shape, with a made-up food carried by one real word. */
+    public function test_a_made_up_food_carried_by_one_real_word_is_flagged(): void
+    {
+        $this->fakeAll(
+            ['food_found' => true, 'items' => [[
+                /* `unit` is a closed enum — g, ml, oz, cup, piece. "slice"
+                 * here was rejected by the strict schema, correctly, which is
+                 * a free demonstration that the schema guard works. */
+                'label' => 'zorblax fruit', 'search_name' => 'zorblax fruit', 'preparation' => 'raw',
+                'quantity' => 3, 'unit' => 'piece', 'grams' => 60, 'confidence' => 'medium',
+            ]]],
+            usdaFoods: [[
+                'fdcId'       => 170402,
+                'description' => 'Chayote, fruit, raw',
+                'brandOwner'  => null,
+                'foodNutrients' => [['nutrientId' => 1008, 'value' => 19]],
+            ]],
+        );
+
+        $this->postJson('/api/ai/food-log/analyze', ['text' => 'three slices of zorblax fruit'])
+            ->assertOk()
+            ->assertJsonPath('data.items.0.match_uncertain', true);
+    }
+
+    /**
+     * A match that really does resemble the food is NOT flagged.
+     *
+     * The other half of the fix. Warning on everything would train the member
+     * to ignore the warning, which costs exactly as much as never showing it.
+     */
+    public function test_a_match_that_contains_every_word_is_not_flagged(): void
+    {
+        $this->fakeAll(
+            ['food_found' => true, 'items' => [[
+                'label' => 'fried eggs', 'search_name' => 'egg fried', 'preparation' => 'fried',
+                'quantity' => 2, 'unit' => 'piece', 'grams' => 92, 'confidence' => 'high',
+            ]]],
+            usdaFoods: [[
+                'fdcId'       => 173423,
+                'description' => 'Egg, whole, cooked, fried',
+                'brandOwner'  => null,
+                'foodNutrients' => [['nutrientId' => 1008, 'value' => 196]],
+            ]],
+        );
+
+        $this->postJson('/api/ai/food-log/analyze', ['text' => 'two fried eggs'])
+            ->assertOk()
+            ->assertJsonPath('data.items.0.usda_matches.0.name', 'Egg, whole, cooked, fried')
+            ->assertJsonPath('data.items.0.match_uncertain', false);
+    }
+
+    /** Nothing matched at all is not "uncertain" — there is no match to doubt. */
+    public function test_an_item_with_no_matches_is_not_flagged_as_an_uncertain_match(): void
+    {
+        $this->fakeAll(
+            ['food_found' => true, 'items' => [[
+                'label' => 'grandmas secret stew', 'search_name' => 'stew', 'preparation' => 'cooked',
+                'quantity' => 1, 'unit' => 'cup', 'grams' => 300, 'confidence' => 'low',
+            ]]],
+            usdaFoods: [],
+        );
+
+        $this->postJson('/api/ai/food-log/analyze', ['text' => 'grandmas secret stew'])
+            ->assertOk()
+            ->assertJsonPath('data.items.0.usda_matches', [])
+            // The row offers manual search instead; a doubt about a match we
+            // never made would be a different, confusing message.
+            ->assertJsonPath('data.items.0.match_uncertain', false);
+    }
+
     public function test_a_food_database_outage_is_reported_as_an_outage(): void
     {
         Http::fake([

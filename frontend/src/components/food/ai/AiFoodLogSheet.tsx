@@ -73,6 +73,14 @@ export function AiFoodLogSheet({
   const [consenting, setConsenting] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+
+  /*
+   * Set whenever WE abort on purpose — the member pressing Cancel, or the
+   * sheet closing. Distinguishes that from the 30-second give-up timer, which
+   * also aborts the same controller but IS a failure worth reporting. See the
+   * catch in run().
+   */
+  const abortedByUsRef = useRef(false);
   /** An analysis is in flight. See run() — a second press must not start one. */
   const runningRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -99,6 +107,8 @@ export function AiFoodLogSheet({
   // Abandon any in-flight request if the sheet closes.
   useEffect(() => {
     if (!open) {
+      /* Our own abort, like Cancel — not something to report as a fault. */
+      abortedByUsRef.current = true;
       abortRef.current?.abort();
       stopRecording();
     }
@@ -106,6 +116,7 @@ export function AiFoodLogSheet({
   }, [open]);
 
   const cancel = useCallback(() => {
+    abortedByUsRef.current = true;
     abortRef.current?.abort();
     setStep('choose');
     setSlow(false);
@@ -131,6 +142,11 @@ export function AiFoodLogSheet({
        */
       if (runningRef.current) return;
       runningRef.current = true;
+
+      /* A fresh analysis has not been cancelled. Cleared here as well as
+       * where it is consumed, so a cancel that somehow resolved instead of
+       * rejecting cannot swallow the NEXT run's genuine error. */
+      abortedByUsRef.current = false;
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setError({ code: 'offline', message: t('aiFood.error.offline'), fallback: 'manual' });
@@ -169,8 +185,28 @@ export function AiFoodLogSheet({
         );
         setStep('review');
       } catch (e) {
-        setError(toAiError(e, t('aiFood.error.generic')));
-        setStep('error');
+        /*
+         * A CANCEL IS NOT A FAILURE, and saying it is was a lie on screen.
+         *
+         * cancel() aborts the request and sets step to 'choose'. The abort
+         * rejects the promise we are awaiting, so this catch ran immediately
+         * afterwards and set step to 'error' on top of it — and because the
+         * give-up timer aborts the same controller, the wording the member
+         * got was the timeout one:
+         *
+         *     "That did not work
+         *      This is taking longer than it should. Nothing was saved..."
+         *
+         * They changed their mind and the app told them it had been too slow.
+         * The sheet's own comment said Cancel "aborts the request as well as
+         * closing the view"; the view it closed was not the one it opened.
+         */
+        if (abortedByUsRef.current) {
+          abortedByUsRef.current = false;
+        } else {
+          setError(toAiError(e, t('aiFood.error.generic'), t('aiFood.error.tooFast')));
+          setStep('error');
+        }
       } finally {
         clearTimeout(slowTimer);
         clearTimeout(giveUpTimer);
@@ -533,7 +569,19 @@ export function AiFoodLogSheet({
           <Button fullWidth onClick={manual}>
             {t('aiFood.error.logManually')}
           </Button>
-          {!offline && err.code !== 'ai_limit_reached' && (
+          {/*
+            * "Try again" is hidden for a limit that will not clear today, and
+            * SHOWN for the one that clears in a minute.
+            *
+            * This used to test `err.code !== 'ai_limit_reached'`, and that one
+            * code covers three different waits: cap_reached is next month,
+            * daily_limit is tomorrow, rate_limit is sixty seconds. So the
+            * per-minute refusal said "Please wait a moment and try again" and
+            * then removed the only button that would have done it. The gate
+            * has always sent `reason` and toAiError has always carried it —
+            * it was simply never read here.
+            */}
+          {!offline && (err.code !== 'ai_limit_reached' || err.reason === 'rate_limit') && (
             <Button fullWidth variant="secondary" onClick={onRetry}>
               {t('aiFood.error.tryAgain')}
             </Button>

@@ -774,7 +774,30 @@ export default function FoodJournalPage() {
           defaultSlotId={meals[0]?.slot_id ?? null}
           date={dateParam}
           onSaved={() => { void loadDay(date); void fetchAiStatus().then(setAiStatus); }}
-          onLogManually={() => setShowAddFood(meals[0]?.slot_id ?? null)}
+          /*
+            * BOTH, and the second one is the bug.
+            *
+            * This used to set only `showAddFood`, but the manual search panel
+            * is rendered inside the `{isExpanded && …}` block — so unless the
+            * member happened to have already opened Meal 1 by hand, pressing
+            * "Log manually instead" closed the sheet and returned them to an
+            * unchanged journal: no search box, no focus move, no message.
+            * The journal loads with every slot collapsed, so that was the
+            * normal case.
+            *
+            * This matters more than it looks. "Log manually instead" is the
+            * guaranteed way forward on EVERY failure path in this feature —
+            * the provider down, the budget gone, the network lost, the photo
+            * unreadable. Three separate testers recorded the button as
+            * present and working; it was present. A fourth pressed it with
+            * the journal in the state it actually loads in and nothing
+            * happened.
+            */
+          onLogManually={() => {
+            const slot = meals[0]?.slot_id ?? null;
+            setExpanded(slot);
+            setShowAddFood(slot);
+          }}
           onStatusChange={setAiStatus}
         />
       )}

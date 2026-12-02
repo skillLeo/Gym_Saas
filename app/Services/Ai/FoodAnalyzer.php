@@ -272,19 +272,65 @@ class FoodAnalyzer
                 'unit'              => (string) ($item['unit'] ?? 'g'),
                 'grams_estimate'    => $grams,
                 'confidence'        => (string) ($item['confidence'] ?? 'low'),
-                // Passed through so the review screen could show it, and so a
-                // wrong match is debuggable from the response alone.
+                /*
+                 * Passed through so a wrong match is debuggable from the
+                 * response alone.
+                 *
+                 * THE REVIEW SCREEN DOES NOT SHOW THIS. The comment here used
+                 * to say "so the review screen could show it", which read as
+                 * a description of something that had been built: grep
+                 * `preparation` under frontend/src and there is not one hit,
+                 * not a component, not a type, not a locale key. Two
+                 * reviewers checked and found the same thing.
+                 *
+                 * It is still load-bearing where it is — searchMany() uses it
+                 * to steer the lookup, which is why "fried eggs" lands on the
+                 * fried egg row and "raw chicken breast" on the raw one — and
+                 * that is a ~39% calorie difference on a food the model
+                 * identified perfectly (chicken 119 raw against 165 roasted).
+                 *
+                 * What is missing is that the member cannot SEE which
+                 * preparation was assumed, or change it. It is on the written
+                 * list of what this feature does not do yet. Decide it
+                 * deliberately; do not let this comment imply it is done.
+                 */
                 'preparation'       => (string) ($item['preparation'] ?? 'unknown'),
                 /*
-                 * The top match barely resembles what was drafted — fewer than
-                 * half the words of "wholemeal toast" appear in it. The review
-                 * screen says so next to that row, because the member is the
-                 * only one who can tell whether it is the right food, and a
-                 * plausible calorie number beside a wrong name is the most
-                 * expensive thing this feature can produce.
+                 * The top match barely resembles what was drafted — half or
+                 * fewer of the words of "wholemeal toast" appear in it. The
+                 * review screen says so next to that row, because the member
+                 * is the only one who can tell whether it is the right food,
+                 * and a plausible calorie number beside a wrong name is the
+                 * most expensive thing this feature can produce.
+                 *
+                 * HALF COUNTS AS UNCERTAIN, and the `=` is the whole of a bug
+                 * worth remembering. This was `< 0.5`, strictly less than,
+                 * which for a TWO-WORD label can never be true unless the
+                 * overlap is zero: one word of two is exactly 0.5. So every
+                 * two-word food that shared one word with its match was
+                 * presented as certain —
+                 *
+                 *     "Snickers bar"  -> "Candies, CARAMELLO Candy Bar"   0.5
+                 *     "Mars bar"      -> "Candies, MOUNDS Candy Bar"      0.5
+                 *     "protein shake" -> "Beverages, chocolate shake"     0.5
+                 *     "zorblax fruit" -> "Chayote, fruit, raw"            0.5
+                 *
+                 * — because the word that matched ("bar", "shake", "fruit")
+                 * is the generic half and the word that did not is the half
+                 * that says which food it actually is. A tester found this by
+                 * typing a brand name and being shown a different brand's
+                 * candy bar, 462 kcal/100 g, with no caution anywhere on the
+                 * row. It only warned at all when the model happened to
+                 * return `confidence: low` — the review screen ORs the two —
+                 * so the same sentence warned on one run and not the next.
+                 *
+                 * The threshold errs towards warning on purpose. A needless
+                 * "check this one" costs the member a glance; a silently
+                 * wrong calorie figure is the failure this whole screen
+                 * exists to prevent.
                  */
                 'match_uncertain'   => $matches !== []
-                    && $this->usda->overlap((string) $item['label'], (string) $matches[0]['name']) < 0.5,
+                    && $this->usda->overlap((string) $item['label'], (string) $matches[0]['name']) <= 0.5,
                 /*
                  * An empty list is a real, useful answer: the UI offers manual
                  * search or a custom food. It is not the same as the lookup

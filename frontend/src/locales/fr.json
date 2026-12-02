@@ -1745,6 +1745,7 @@
   "aiFood.error.generic": "Un problème est survenu lors de la lecture de votre repas. Rien n'a été enregistré.",
   "aiFood.error.offline": "Vous êtes hors ligne, votre repas ne peut pas être analysé. Vous pouvez le saisir à la main.",
   "aiFood.error.timeout": "Cela prend plus de temps que prévu. Rien n'a été enregistré — saisissez ce repas à la main.",
+  "aiFood.error.tooFast": "Cela fait beaucoup de demandes d'un coup. Attendez une minute et réessayez — rien n'a été enregistré.",
   "aiFood.error.logManually": "Saisir à la main",
   "aiFood.error.tryAgain": "Réessayer",
   "aiFood.error.micDenied": "Micro inaccessible. Vérifiez les autorisations de votre navigateur.",

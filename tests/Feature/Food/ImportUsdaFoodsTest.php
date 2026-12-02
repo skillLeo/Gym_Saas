@@ -140,8 +140,25 @@ class ImportUsdaFoodsTest extends TestCase
 
     // ----------------------------------------------------------- re-running
 
+    /**
+     * The clock is frozen, and it has to be.
+     *
+     * This test compares whole rows before and after a second import,
+     * `updated_at` included. Without a frozen clock it fails whenever the two
+     * imports happen to straddle a second boundary — observed exactly once in
+     * four full-suite runs during the December sign-off pass, as a one-second
+     * difference (09:09:59 against 09:10:00) in two rows.
+     *
+     * A flake in a handover suite is worse than a missing test: the next
+     * person to run this sees one red test among three hundred and has to
+     * work out whether it means anything. What the test is actually for is
+     * idempotency — importing the same release twice must not change the data
+     * — and that question has nothing to do with the wall clock.
+     */
     public function test_running_it_twice_changes_nothing(): void
     {
+        $this->travelTo('2026-12-02 09:00:00');
+
         $this->srLegacy();
 
         $this->artisan('foods:import-usda', ['--path' => $this->dir, '--dataset' => 'sr_legacy']);
@@ -155,6 +172,8 @@ class ImportUsdaFoodsTest extends TestCase
             array_map(fn ($r) => (array) $r, $before),
             array_map(fn ($r) => (array) $r, $after),
         );
+
+        $this->travelBack();
     }
 
     public function test_a_newer_release_updates_in_place(): void

@@ -121,12 +121,44 @@ export const useAuthStore = create<AuthState>()(
       refreshUser: async () => {
         if (typeof window === 'undefined') return;
         if (!getToken()) return;
+
+        /*
+         * Noted BEFORE the request, and compared after it — see below.
+         */
+        const localeWhenAsked = useI18nStore.getState().locale;
+
         try {
           const { data } = await api.get('/auth/user');
           const fresh = data.data ?? data.user ?? null;
           if (fresh) {
             set({ user: fresh });
-            syncLocaleFromAccount(fresh.locale);
+
+            /*
+             * A STALE READ MUST NOT UNDO A FRESH WRITE.
+             *
+             * AppShell calls this on mount, so there is a GET in flight for
+             * the first moment of every page. Press a language button inside
+             * that window and two things race: the PUT that saves `fr`, and
+             * this GET, which was sent while the account still said `es` and
+             * resolves afterwards. Last write wins, and the loser was the
+             * member.
+             *
+             * What they saw: tap Français, the interface turns Spanish, the
+             * switcher highlights Español — and the account on the server is
+             * French all along, so a reload flips it again. A tester measured
+             * the window at about 412 ms on a warm local dev server; a cold
+             * load or a phone on mobile data makes it longer. The honest
+             * reading of that screen is "my choice was ignored", so the
+             * member taps again.
+             *
+             * So this adopts the server's language only if nobody changed it
+             * while the request was out. If they did, their choice is newer
+             * than anything this response can tell us, and the PUT that
+             * carried it has already been accepted.
+             */
+            if (useI18nStore.getState().locale === localeWhenAsked) {
+              syncLocaleFromAccount(fresh.locale);
+            }
           }
         } catch { /* keep whatever we have */ }
       },

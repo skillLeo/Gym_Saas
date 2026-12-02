@@ -73,9 +73,56 @@ export function Sheet({
     };
   }, [open]);
 
-  // Move focus into the sheet so keyboard and screen-reader users land inside it
+  /*
+   * Move focus into the sheet on the way in, and PUT IT BACK on the way out.
+   *
+   * Only the first half existed. Closing the sheet left
+   * `document.activeElement` as `<body>`, so a keyboard or screen-reader user
+   * who had just saved a meal was returned to the top of the document — and
+   * on the food journal the button they opened it from is 24 Tab presses
+   * away. A tester counted them.
+   *
+   * The opener is remembered rather than searched for, because by the time
+   * the sheet closes the page underneath may have re-rendered and the button
+   * may not be the same node. `isConnected` guards the case where it has gone
+   * from the document entirely, and `preventScroll` stops the restore from
+   * yanking a long page back up.
+   */
+  const openerRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
-    if (open) panelRef.current?.focus();
+    if (open) {
+      openerRef.current = document.activeElement as HTMLElement | null;
+      panelRef.current?.focus();
+
+      return;
+    }
+
+    const opener = openerRef.current;
+    openerRef.current = null;
+
+    if (!opener?.isConnected) return;
+
+    /*
+     * ONLY IF NOTHING ELSE HAS TAKEN FOCUS — otherwise this restore becomes
+     * the bug it was meant to fix, pointing the other way.
+     *
+     * Closing a sheet is sometimes a hand-over: the food journal's "Log
+     * manually instead" closes the AI sheet and mounts a search input with
+     * `autoFocus` in the same tick. Restoring unconditionally won that race
+     * and put focus back on the button the member had just left, leaving a
+     * visible, empty, unfocused search box below it — and because the restore
+     * passes `preventScroll`, a keyboard user was returned to a control
+     * scrolled off-screen.
+     *
+     * `<body>` means nothing claimed focus when the panel unmounted, which is
+     * the case this restore exists for.
+     */
+    const active = document.activeElement;
+
+    if (active === null || active === document.body) {
+      opener.focus({ preventScroll: true });
+    }
   }, [open]);
 
   // Reset any residual drag offset between openings

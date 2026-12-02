@@ -1745,6 +1745,7 @@
   "aiFood.error.generic": "Something went wrong reading your meal. Nothing was saved.",
   "aiFood.error.offline": "You are offline, so your meal cannot be read right now. You can still log it by hand.",
   "aiFood.error.timeout": "This is taking longer than it should. Nothing was saved — log this meal by hand and carry on.",
+  "aiFood.error.tooFast": "That was a lot of requests at once. Wait about a minute and try again — nothing was saved.",
   "aiFood.error.logManually": "Log manually instead",
   "aiFood.error.tryAgain": "Try again",
   "aiFood.error.micDenied": "We could not reach your microphone. Check your browser permissions.",

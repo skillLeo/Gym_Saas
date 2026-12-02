@@ -1,8 +1,15 @@
 *.log
 .DS_Store
 .env
-.env.backup
-.env.production
+# Every variant, not a list of the ones somebody thought of. The list used to
+# be `.env`, `.env.backup`, `.env.production` — so a file called
+# `.env.signoff-backup`, made while pointing the app at a scratch database,
+# was untracked-but-committable, in a PUBLIC repository, carrying the real
+# OpenAI and USDA keys. It was caught in `git status` before anything was
+# staged. The negation keeps the checked-in example reachable.
+.env.*
+!.env.example
+!.env.production.example
 .phpactor.json
 .phpunit.result.cache
 /.codex
@@ -86,3 +93,9 @@ deliverables/test-reports/*
 deliverables/test-reports/phase-11/*
 !deliverables/test-reports/phase-11/REPORT.md
 !deliverables/test-reports/phase-11/results*.json
+# The December sign-off pass. Same rule as above — the write-ups are tracked
+# because they say what was verified and what was not, and the screenshots
+# beside them are not, for the same three reasons.
+!deliverables/test-reports/phase-11/FINAL_SIGNOFF.md
+!deliverables/test-reports/phase-11/DEPLOY_CHECKLIST.md
+!deliverables/test-reports/phase-11/signoff-*.md

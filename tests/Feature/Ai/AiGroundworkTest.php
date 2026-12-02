@@ -518,6 +518,33 @@ class AiGroundworkTest extends TestCase
             ->assertJsonPath('data.month.spent_usd', 3);
     }
 
+    /**
+     * The gate's own remaining-budget figure answers "not applicable" too.
+     *
+     * The admin screen gets its number from AiUsageController, which has
+     * always been careful here. AiGate::remainingBudgetUsd() had no callers
+     * and answered 0.0 for an uncapped month — "nothing left" for the state
+     * where there is no ceiling at all. Nothing rendered it, so it never
+     * misled anybody; it was a trap for whoever needed a remaining figure
+     * next. Pinned so that it stays answered the same way as the controller.
+     */
+    public function test_the_gate_reports_no_remaining_budget_figure_when_there_is_no_cap(): void
+    {
+        $gate = app(\App\Services\Ai\AiGate::class);
+
+        app(AiSettings::class)->set('ai_monthly_cap_usd', 8.00);
+        $this->spend(3.00, $this->enabledMember());
+
+        $this->assertSame(5.0, $gate->remainingBudgetUsd());
+
+        app(AiSettings::class)->set('ai_monthly_cap_usd', 0);
+
+        $this->assertNull(
+            $gate->remainingBudgetUsd(),
+            'a cap of zero means no cap, so there is no "remaining" figure to give',
+        );
+    }
+
     public function test_a_cap_of_zero_really_does_let_spending_through(): void
     {
         // The display fix above is only honest if this is what happens.

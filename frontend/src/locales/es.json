@@ -1745,6 +1745,7 @@
   "aiFood.error.generic": "Algo ha fallado al leer tu comida. No se ha guardado nada.",
   "aiFood.error.offline": "Estás sin conexión, así que no podemos leer tu comida ahora. Puedes apuntarla a mano.",
   "aiFood.error.timeout": "Esto está tardando más de lo normal. No se ha guardado nada: apunta esta comida a mano y sigue.",
+  "aiFood.error.tooFast": "Han sido muchas peticiones a la vez. Espera un minuto y vuelve a intentarlo: no se ha guardado nada.",
   "aiFood.error.logManually": "Apuntarlo a mano",
   "aiFood.error.tryAgain": "Intentar de nuevo",
   "aiFood.error.micDenied": "No hemos podido acceder a tu micrófono. Revisa los permisos del navegador.",

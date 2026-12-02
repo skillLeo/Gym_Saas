@@ -77,6 +77,29 @@ export function Select<T extends string = string>({
           disabled={disabled}
           onChange={(e) => onChange(e.target.value as T)}
           aria-invalid={error ? true : undefined}
+          /*
+           * NAMED HERE, because the <label> cannot reach it.
+           *
+           * `htmlFor` on Field points at `id`, and `id` is on the MOBILE
+           * sheet-picker button above — which is `sm:hidden`. So from the
+           * `sm` breakpoint up, the control actually on screen was the one
+           * with no id, no label and no aria-label: a screen reader
+           * announced "combobox, Egg, whole, cooked, hard-boiled" with
+           * nothing saying what it chose, while the visible label sat
+           * pointing at a display:none button.
+           *
+           * Found on the AI review screen, where it happens three times on
+           * one screen — two "Which food" pickers and the meal picker — but
+           * this is the shared Select, so it was every select in the app at
+           * tablet width and above. The Weight and Date fields beside them
+           * were named correctly, which is what made it obvious.
+           *
+           * aria-label rather than aria-labelledby: Field does not expose an
+           * id for its label element, and one <label htmlFor> cannot serve
+           * two controls. Falling back to the placeholder keeps a name on a
+           * Select used without a visible label.
+           */
+          aria-label={label ?? placeholder}
           className={cn(triggerClass, 'appearance-none pr-9')}
         >
           <option value="" disabled>

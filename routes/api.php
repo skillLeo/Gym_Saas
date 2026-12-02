@@ -377,9 +377,46 @@ Route::middleware(['auth:sanctum', 'verified.email', 'subscribed'])->group(funct
          * so a refusal costs nothing. The throttle is a second, cheaper line:
          * the gate reads the database, this does not.
          */
+        /*
+         * NOTE THE THIRD ARGUMENT ON EVERY THROTTLE BELOW. It is a bucket
+         * name, and without it these three share one counter with each other
+         * and with every other inline throttle in this file.
+         *
+         * Laravel's ThrottleRequests builds its key as
+         * `$prefix.$this->resolveRequestSignature($request)`, and for a
+         * signed-in request that signature is the user id and NOTHING ELSE —
+         * not the route, not the method. `$prefix` defaults to ''. So
+         * `throttle:12,1` and `throttle:30,1` and `throttle:10,1` were all
+         * incrementing the same counter per member; only the threshold
+         * differed, and the lowest one won.
+         *
+         * Measured before the fix, on a cold bucket: one call to
+         * /food-log/analyze (422), then thirteen to /food-log/confirm (422
+         * each, limit 30) — after which /food-log/analyze answered 429 having
+         * been called ONCE against a limit of 12, and /consent answered 429
+         * having been called ZERO times against a limit of 10. Twelve
+         * requests to /uploads/image did it just as well, so a member who
+         * uploads a few progress photos could not then use photo logging, or
+         * even agree to the notice that lets them.
+         *
+         * SCOPE, SAID PLAINLY: only these three routes were given a bucket
+         * name. Every other inline throttle in this file still shares one
+         * unnamed bucket per member, and still collides — twenty
+         * /uploads/image calls will still 429 /social/posts and
+         * /messages/start, neither having been called. That is a pre-existing
+         * app-wide problem, it is written up in the Phase 11 sign-off report,
+         * and it wants its own change rather than being swept into this one.
+         * Do not read these three lines as the file having been dealt with.
+         *
+         * And the framework's own 429 carries no `code`, so the sheet showed
+         * "Something went wrong reading your meal" — the one AI refusal in
+         * the feature that did not say what had happened or that waiting
+         * would fix it. The gate's own carefully worded limits were never the
+         * ones a busy member met first.
+         */
         $food = \App\Http\Controllers\Api\AiFoodLogController::class;
         Route::post("/food-log/analyze", [$food, "analyze"])
-            ->middleware(["ai.access", "throttle:12,1"]);
+            ->middleware(["ai.access", "throttle:12,1,ai-analyze"]);
 
         /*
          * `no-limits` on purpose. /confirm spends nothing — the analysis is
@@ -392,8 +429,8 @@ Route::middleware(['auth:sanctum', 'verified.email', 'subscribed'])->group(funct
          * still checked.
          */
         Route::post("/food-log/confirm", [$food, "confirm"])
-            ->middleware(["ai.access:no-limits", "throttle:30,1"]);
-        Route::post("/consent",        [$c, "consent"])->middleware("throttle:10,1");
+            ->middleware(["ai.access:no-limits", "throttle:30,1,ai-confirm"]);
+        Route::post("/consent",        [$c, "consent"])->middleware("throttle:10,1,ai-consent");
         Route::delete("/consent",      [$c, "revokeConsent"]);
     });
     // Super Admin — API key management + stats + users

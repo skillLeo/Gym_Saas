@@ -202,7 +202,11 @@ export function canRecordAudio(): boolean {
  * `fallbackMessage` is used only when the server did not supply one — the
  * server's wording is preferred because it knows which limit was hit.
  */
-export function toAiError(err: unknown, fallbackMessage: string): AiError {
+/**
+ * @param tooFastMessage  what to say for a 429 that carries no `code` of its
+ *                        own — see the note on the framework throttle below.
+ */
+export function toAiError(err: unknown, fallbackMessage: string, tooFastMessage?: string): AiError {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { code: 'offline', message: fallbackMessage, fallback: 'manual' };
   }
@@ -210,7 +214,7 @@ export function toAiError(err: unknown, fallbackMessage: string): AiError {
   const e = err as {
     code?: string;
     name?: string;
-    response?: { data?: { code?: string; error?: string; fallback?: 'manual'; reason?: string } };
+    response?: { status?: number; data?: { code?: string; error?: string; fallback?: 'manual'; reason?: string } };
   };
 
   if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') {
@@ -225,6 +229,34 @@ export function toAiError(err: unknown, fallbackMessage: string): AiError {
       message: data.error ?? fallbackMessage,
       fallback: data.fallback,
       reason: data.reason,
+    };
+  }
+
+  /*
+   * A 429 WITH NO `code` IS THE FRAMEWORK'S OWN, and it needs saying properly.
+   *
+   * Our gate sends a body — `ai_limit_reached` with a `reason` of
+   * cap_reached, rate_limit or daily_limit — and each of those has wording
+   * written for it. Laravel's route throttle does not: it answers
+   * `{"message":"Too Many Attempts."}` with no `code` at all, so this
+   * function used to fall through to `unknown` and the sheet showed
+   * "Something went wrong reading your meal. Nothing was saved."
+   *
+   * That was the only refusal in the whole feature that did not say what had
+   * happened, and it was the one a busy member met first — a tester found it
+   * by making ordinary requests to unrelated routes, which all shared one
+   * throttle bucket (now fixed in routes/api.php). "Something went wrong"
+   * invites an immediate retry, which is the one thing guaranteed to fail.
+   *
+   * Reported as a rate limit with `reason: 'rate_limit'` so that the error
+   * view keeps its "Try again" button — a minute from now it will work.
+   */
+  if (e?.response?.status === 429) {
+    return {
+      code: 'ai_limit_reached',
+      message: tooFastMessage ?? fallbackMessage,
+      fallback: 'manual',
+      reason: 'rate_limit',
     };
   }
 
