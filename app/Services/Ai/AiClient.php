@@ -48,6 +48,26 @@ class AiClient
      */
     private const CLIENT_PATIENCE_SECONDS = 55;
 
+    /**
+     * The vocabulary hint sent with a recording, per language.
+     *
+     * The provider treats `prompt` as a hint about what words to expect, and
+     * its own guidance is that the hint must be written in the SAME language
+     * as the speech. An English sentence attached to Spanish audio pulls the
+     * transcription back towards English words, which is the opposite of what
+     * is wanted — so there is one per supported language rather than one
+     * English string for all three.
+     *
+     * Not translation strings: these are never shown to anybody. They stay
+     * here beside the call they steer rather than in the locale files, which
+     * are the UI's.
+     */
+    private const VOCABULARY_HINTS = [
+        'en' => 'A short spoken note describing food and drink that was eaten, with quantities.',
+        'es' => 'Una nota breve hablada que describe la comida y la bebida consumidas, con cantidades.',
+        'fr' => 'Une courte note orale décrivant les aliments et les boissons consommés, avec les quantités.',
+    ];
+
     public function __construct(
         private readonly AiGate $gate,
         private readonly JsonSchemaValidator $validator,
@@ -171,8 +191,9 @@ class AiClient
     /**
      * Transcribe speech to text.
      *
-     * @param  string      $path     Absolute path to a temporary audio file.
-     * @param  float|null  $seconds  Duration, for the cost estimate. Null if unknown.
+     * @param  string      $path      Absolute path to a temporary audio file.
+     * @param  string      $language  ISO-639-1 code of the language being spoken.
+     * @param  float|null  $seconds   Duration, for the cost estimate. Null if unknown.
      *
      * @throws AiLimitReached|AiUnavailable
      */
@@ -182,6 +203,13 @@ class AiClient
         string $filename,
         /* Required, and before $seconds — see structured(). */
         User $user,
+        /*
+         * REQUIRED, DELIBERATELY. Leaving it optional would mean a caller that
+         * forgets it silently gets the behaviour this parameter exists to stop
+         * — see the `language` field below — and the compiler would not say a
+         * word about it.
+         */
+        string $language,
         ?float $seconds = null,
     ): string {
         $this->assertCallAllowed($user, $feature);
@@ -189,17 +217,41 @@ class AiClient
         $model   = (string) config('ai.models.transcribe');
         $started = microtime(true);
 
+        /*
+         * An unsupported code is treated as English rather than passed on.
+         * The provider rejects a code it does not know with a 400, and a
+         * recording the member has already spoken is not the place to find
+         * that out; the caller validates against the same list.
+         */
+        $language = isset(self::VOCABULARY_HINTS[$language]) ? $language : 'en';
+
         [$response, $error] = $this->send(
             'POST',
             '/audio/transcriptions',
             [
                 'model' => $model,
                 /*
+                 * WHAT LANGUAGE IS BEING SPOKEN. Without it the provider
+                 * detects the language itself, from the audio — and on a short
+                 * clip it detects it from the speaker's ACCENT as much as from
+                 * the words. An English member saying one word, "banana", into
+                 * a real microphone came back as "बनाना।": the right word, in
+                 * Devanagari, because the accent was read as Hindi. The food
+                 * list was still correct, which is what made it so easy to
+                 * miss, but the member was shown a transcript in a script they
+                 * cannot read.
+                 *
+                 * Telling it the language removes the guess. This is the app's
+                 * current language, not a setting of its own: whatever the
+                 * member is reading the screen in is what they are speaking.
+                 */
+                'language' => $language,
+                /*
                  * Steering, not instructions. The provider treats `prompt` as a
                  * hint about vocabulary, which is exactly what is wanted here:
                  * food words are the ones most likely to be misheard.
                  */
-                'prompt' => 'A short spoken note describing food and drink that was eaten, with quantities.',
+                'prompt' => self::VOCABULARY_HINTS[$language],
             ],
             (int) config('ai.timeouts.transcribe'),
             attachment: ['path' => $path, 'name' => $filename],

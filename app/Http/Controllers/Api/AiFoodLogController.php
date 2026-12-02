@@ -15,6 +15,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
@@ -35,6 +36,13 @@ use RuntimeException;
  */
 class AiFoodLogController extends Controller
 {
+    /**
+     * The languages the app is translated into (§5.4), and so the only ones a
+     * recording can be in. Kept as a list rather than read from the locale
+     * JSON files, which live in the frontend and are not shipped to PHP.
+     */
+    private const SPOKEN_LANGUAGES = ['en', 'es', 'fr'];
+
     public function __construct(
         private readonly FoodAnalyzer $analyzer,
         private readonly AiClient $client,
@@ -60,6 +68,12 @@ class AiFoodLogController extends Controller
             // What the browser timed the recording at. Advisory only — the
             // server decides what to bill, see billableAudioSeconds().
             'duration_seconds' => ['nullable', 'numeric', 'min:0', 'max:600'],
+            /*
+             * The language the app is currently in, for a recording. Validated
+             * against the list rather than forwarded, because it reaches the
+             * provider as a request parameter — see spokenLanguage().
+             */
+            'language' => ['nullable', 'string', 'in:'.implode(',', self::SPOKEN_LANGUAGES)],
         ]);
 
         $given = array_values(array_filter(
@@ -204,7 +218,8 @@ class AiFoodLogController extends Controller
 
     private function analyzeAudio(Request $request): array
     {
-        $file = $request->file('audio');
+        $file     = $request->file('audio');
+        $language = $this->spokenLanguage($request);
 
         $transcript = $this->client->transcribe(
             'food_analyze_audio',
@@ -213,6 +228,7 @@ class AiFoodLogController extends Controller
             // can carry a timestamp or a location-derived album title.
             'clip.'.($file->guessExtension() ?: 'webm'),
             $request->user(),
+            $language,
             $this->media->billableAudioSeconds($file, $request->input('duration_seconds')),
         );
 
@@ -237,7 +253,70 @@ class AiFoodLogController extends Controller
          * "Two eggs" misheard as "two legs" is otherwise invisible, and the
          * member would only see a baffling food list with no way to tell why.
          */
-        return ['source' => 'audio', 'transcript' => $transcript] + $result;
+        return [
+            'source'     => 'audio',
+            'transcript' => $this->readableTranscript($transcript, $language),
+        ] + $result;
+    }
+
+    /**
+     * Which language the recording is in.
+     *
+     * The browser sends the language the app is currently displayed in, which
+     * is the one the member is reading the screen in and so the one they are
+     * speaking. An older build, or a request that loses the field, falls back
+     * to the language on their account — and English only if that is somehow
+     * not one we support either. There is always an answer: no answer means
+     * the provider goes back to guessing from the accent.
+     */
+    private function spokenLanguage(Request $request): string
+    {
+        foreach ([$request->input('language'), $request->user()?->locale] as $candidate) {
+            if (is_string($candidate) && in_array($candidate, self::SPOKEN_LANGUAGES, true)) {
+                return $candidate;
+            }
+        }
+
+        return 'en';
+    }
+
+    /**
+     * The transcript, or nothing, if it came back in a script the member
+     * cannot read.
+     *
+     * All three languages the app speaks are written in the Latin alphabet,
+     * accents and ñ and ç included. A transcript with letters outside it is
+     * one the member cannot check against what they said, which is the only
+     * reason the line is on screen — showing "बनाना।" to an English member
+     * reads as a broken app, while showing nothing leaves them with a food
+     * list they can still correct by hand.
+     *
+     * Only what is DISPLAYED is dropped. The food analysis still runs on the
+     * full transcript, because the words can be understood even when the
+     * script is wrong: the member who found this got the right banana.
+     *
+     * With `language` now sent on every call this should not happen at all,
+     * so it is logged — without the text, which is the member's own words —
+     * to make a provider that ignores the parameter visible rather than
+     * silent.
+     */
+    private function readableTranscript(string $transcript, string $language): string
+    {
+        $letters = (int) preg_match_all('/\p{L}/u', $transcript);
+        $latin   = (int) preg_match_all('/\p{Latin}/u', $transcript);
+
+        if ($letters === $latin) {
+            return $transcript;
+        }
+
+        Log::warning('Transcript came back in an unexpected script', [
+            'feature'            => 'food_analyze_audio',
+            'language_requested' => $language,
+            'letters'            => $letters,
+            'latin_letters'      => $latin,
+        ]);
+
+        return '';
     }
 
     private function analyzeText(Request $request): array

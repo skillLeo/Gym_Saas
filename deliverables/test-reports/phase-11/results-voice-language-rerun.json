@@ -1,0 +1,138 @@
+[
+  {
+    "group": "say-fr",
+    "scenario": "the interface is switched to fr",
+    "status": "PASS",
+    "detail": "",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.816Z"
+  },
+  {
+    "group": "say-fr",
+    "scenario": "recording starts and says so",
+    "status": "PASS",
+    "detail": "",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-fr",
+    "scenario": "ends somewhere a member can act on",
+    "status": "PASS",
+    "detail": "review",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-fr",
+    "scenario": "the app attaches language=fr to the recording",
+    "status": "PASS",
+    "detail": "attached \"fr\"",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-fr",
+    "scenario": "it is in the request body on the wire",
+    "status": "INFO",
+    "detail": "no language field in the body",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-fr",
+    "scenario": "the transcript is shown back",
+    "status": "PASS",
+    "detail": "\"Une banane et deux œufs.\"",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-fr",
+    "scenario": "the transcript is in Latin script",
+    "status": "PASS",
+    "detail": "",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-fr",
+    "scenario": "it heard what was said (\"une banane et deux œufs\")",
+    "status": "PASS",
+    "detail": "3 of 3 words: \"Une banane et deux œufs.\"",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-en-one-word",
+    "scenario": "the interface is switched to en",
+    "status": "PASS",
+    "detail": "",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-en-one-word",
+    "scenario": "recording starts and says so",
+    "status": "PASS",
+    "detail": "",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-en-one-word",
+    "scenario": "ends somewhere a member can act on",
+    "status": "PASS",
+    "detail": "review",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-en-one-word",
+    "scenario": "the app attaches language=en to the recording",
+    "status": "PASS",
+    "detail": "attached \"en\"",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-en-one-word",
+    "scenario": "it is in the request body on the wire",
+    "status": "INFO",
+    "detail": "no language field in the body",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-en-one-word",
+    "scenario": "the transcript is shown back",
+    "status": "PASS",
+    "detail": "\"Banana.\"",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-en-one-word",
+    "scenario": "the transcript is in Latin script",
+    "status": "PASS",
+    "detail": "",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "say-en-one-word",
+    "scenario": "it heard what was said (\"banana\")",
+    "status": "PASS",
+    "detail": "1 of 1 words: \"Banana.\"",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  },
+  {
+    "group": "cleanup",
+    "scenario": "the account is left in English",
+    "status": "PASS",
+    "detail": "",
+    "revision": "227d8a3+dirty",
+    "at": "2026-12-02T13:43:53.817Z"
+  }
+]

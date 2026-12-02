@@ -7,6 +7,7 @@
  */
 
 import api from '@/lib/api';
+import { useI18nStore } from '@/store/i18nStore';
 
 export interface AiStatus {
   available: boolean;
@@ -303,6 +304,20 @@ export async function analyze(input: AnalyzeInput, signal: AbortSignal): Promise
     form.append('image', input.image);
   } else if ('audio' in input) {
     form.append('audio', input.audio, input.filename);
+
+    /*
+     * The language the app is in right now.
+     *
+     * Transcription without it is detected from the audio, and on a short clip
+     * the detector weighs the speaker's accent as much as the words: an
+     * English member saying "banana" was transcribed as "बनाना।" — the right
+     * word in the wrong script. Sending the language removes the guess.
+     *
+     * Read from the store rather than passed in by the caller. There is only
+     * one language the member can be reading the screen in, so making every
+     * call site hand it over would add a thing to forget and nothing else.
+     */
+    form.append('language', useI18nStore.getState().locale);
 
     /*
      * How long the browser actually recorded for. Transcription is billed by

@@ -549,3 +549,158 @@ run look like a broken app.
 | `npm run lint` | **211 problems (115 errors)** — byte-for-byte the pre-existing baseline; this change added none |
 
 Screenshots: `signoff-screenshots/PREP-phone-390.png`, `PREP-desktop-1440.png`.
+
+---
+
+## Added after sign-off — the language a recording is in
+
+**Found in manual testing, by a person with a microphone — not by any test
+here.** With the app in English, the tester said one word, *"banana"*, and the
+screen came back with:
+
+> We heard
+> **"बनाना।"**
+
+The word was right. The food was right too — banana, raw, 105 kcal. Only the
+script was wrong, and a member would have had no idea why.
+
+### What was actually happening
+
+The transcription call never said what language it was listening to, so the
+provider worked it out from the audio itself. On a clip of one word there are
+barely any words to go on, so it goes on the **accent** — and read this one as
+Hindi, then wrote the English word out in Devanagari. The food list was still
+correct because the word was still "banana", which is exactly what made it so
+easy to ship: everything downstream looked perfect.
+
+This is item 1 of "What was NOT tested" doing what that section said it would.
+Every voice clip in the sign-off was a text-to-speech voice with no accent at
+all, and no synthesiser will ever reproduce this. It took a real person.
+
+### The fix
+
+1. **The browser sends the language the app is displayed in** with every
+   recording. Not a new setting and not a new question for the member — it is
+   the language they are already reading the screen in.
+2. **The server checks it** against en/es/fr before using it. It reaches the
+   provider as a request parameter, and an unknown code comes back as a 400 —
+   after the member has already spoken, which is the worst possible moment.
+   A request without the field falls back to the language on the account, so
+   an older browser build cannot put the guessing back.
+3. **The vocabulary hint that rides along with the audio is now in the same
+   language.** The provider's own guidance is that the hint must match the
+   speech; an English sentence attached to Spanish audio pulls the
+   transcription back towards English words.
+4. **A transcript with letters outside the Latin alphabet is no longer shown
+   back.** All three languages are written in Latin letters, accents, ñ, ç and
+   œ included. If one arrives anyway, the "We heard" line is left out and the
+   **food list is still shown** — the words can be understood even when the
+   script is not, which is precisely what happened here. It is logged (the
+   count of letters, never the text) so a provider that ignores the parameter
+   cannot do it quietly.
+
+`AI_TEMPERATURE` is untouched and still unset. The $8 cap, the daily limit,
+the per-minute throttle and the cost log are all unchanged: this adds one
+field to a call that was already being made, and costs nothing extra.
+
+### Tests
+
+| | |
+|---|---|
+| `tests/Feature/Ai/VoiceTranscriptionLanguageTest.php` | **8 new tests, 27 assertions.** The request carries `en`, `es` and `fr`, each with a hint in that language; the language is never left out of the call; an unsupported code is refused before anything is sent or billed; a Devanagari transcript is not shown back but its food still is; accents and œ are not mistaken for another script; a transcript of only digits and punctuation still shows |
+| Reverted-fix check | With the `language` field removed and the script guard disabled, **5 of the 8 fail** — including the Devanagari one, which reproduces the reported symptom exactly (`'बनाना।'` where `''` was expected) |
+| `tests/browser/phase11/voice-language.mjs` | **New real-browser script.** The Say flow once per language plus one single short word, through Chromium's fake capture device with real synthesised speech, real MediaRecorder, real upload and real provider calls |
+
+### What the browser runs showed
+
+Real clicks, real recording, live transcription. One run per language plus the
+one-word case that found the bug:
+
+| Case | App language | Spoken | "We heard" | Result |
+|---|---|---|---|---|
+| `say-en` | English | "Two eggs and a slice of toast." | *"Two eggs and a slice of toast."* | review screen, Latin script |
+| `say-es` | Español | "Un plátano y dos huevos." | *"Un plátano y dos huevos."* | plátano 105 kcal + huevo 155 kcal, both from USDA |
+| `say-fr` | Français | "Une banane et deux œufs." | *"Une banane et deux œufs."* | review screen, œ intact |
+| `say-en-one-word` | English | "Banana." | *"Banana."* | **banana, raw, 105 kcal — the reported case, in Latin letters** |
+
+Every run also proved the browser is the thing supplying the language: the
+`language` field the app attaches was `en`, `es`, `fr` and `en` respectively,
+read out of the page as it was attached.
+
+Screenshots: `screenshots/voice-language/say-en.png`, `say-es.png`,
+`say-fr.png`, `say-en-one-word.png`.
+
+### Three honest notes about those runs
+
+**Two of the six live runs ended on the error screen, and not because of this
+change.** The French run and the one-word run first came back with *"This is
+taking longer than it should"*; re-run a few minutes later, both passed. The
+ledger says why: transcription took **45.3 s** and **28.7 s** on those two
+attempts, against **3.2 – 8.6 s** on the other six. The provider was slow, the
+app noticed and said so in the member's own language, and offered manual
+logging — the failure path working correctly. Both failed runs are kept in
+`results-voice-language.json`; the passing re-runs are in
+`results-voice-language-rerun.json`.
+
+**That exposed a timing mismatch worth deciding about — reported, not fixed,
+because changing it is a product decision.** The browser gives up on an
+analysis after **30 seconds** (`GIVE_UP_AFTER_MS`). The server allows **45
+seconds for transcription alone**, and then up to 25 more for the call that
+reads the transcript. So on the voice path the server's own timeout can never
+be reached: whenever the provider takes longer than about half a minute, the
+member is told it was too slow while the server carries on and **is billed for
+a result nobody will ever see** — $0.000406 of today's spend is exactly that.
+The same gap applies to photos, where the server allows 45 s for the vision
+call. Nothing here is wrong on its own; the two numbers simply disagree, and
+which one should move depends on how long Kelvin wants a member to stare at a
+spinner.
+
+**The request body could not be read back from the browser.** Neither
+Playwright nor Chrome's own protocol will hand over the bytes of an upload
+that carries a recording, so the "on the wire" check is recorded as INFO, not
+as a pass. What is proven instead is both ends of it: the browser attaches
+`language=<the app's language>` (observed in the page, every run), and the
+server puts that value in the provider call (the feature tests, which fail
+without it). The HTTP hop between them is the part no test here watches.
+
+### Gates after this change
+
+| | |
+|---|---|
+| `php artisan test` | **321 tests, 1,295 assertions**, all passing (was 313/1,268) |
+| `node tests/browser/phase11/signoff-regressions.mjs` | **31 checks, 0 failed** |
+| `node tests/browser/phase11/voice-language.mjs` | **4 cases, every check passing** across the two runs |
+| `npx tsc --noEmit` | clean, exit 0 |
+| `npx next build` | **Compiled successfully in 44s**, exit 0 |
+| `npm run lint` | **211 problems (115 errors)** — the same pre-existing baseline; this change added none |
+
+### Live OpenAI cost of this fix
+
+| | |
+|---|---|
+| Calls in `ai_usage_logs` | **15** (8 transcriptions, 7 analyses), 1 of them a failure costing $0 |
+| Cost | **$0.004130** |
+| Text-to-speech for the four test clips | **$0.001275** — not in the ledger, because it is not a feature call; it bypasses `AiClient` entirely |
+| **Total** | **$0.005405** |
+| Month to date, all Phase 11 work | **$0.004831 of the $8.00 cap** (the sign-off's spend was in November) |
+
+The four clips were synthesised rather than spoken because this machine has no
+Spanish or French voice installed, and an English voice reading Spanish would
+have been testing the wrong thing. They are **not committed** — the same rule
+as the other fixtures. To regenerate them, synthesise these four sentences as
+16-bit mono WAV and point `P11_FIXTURES` at the folder:
+
+| File | Text |
+|---|---|
+| `audio/en-sentence.wav` | Two eggs and a slice of toast. |
+| `audio/es-sentence.wav` | Un plátano y dos huevos. |
+| `audio/fr-sentence.wav` | Une banane et deux œufs. |
+| `audio/banana.wav` | Banana. |
+
+### Still true, and still the biggest gap
+
+A real human voice through a real microphone remains untested from here, and
+that is how this bug was found. **Nothing about this fix makes a synthesiser a
+substitute for a person.** What it does remove is the guess: the provider is
+now told which language it is listening to, so an accent can no longer change
+the alphabet the member reads back.

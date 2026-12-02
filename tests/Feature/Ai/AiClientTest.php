@@ -512,7 +512,7 @@ class AiClientTest extends TestCase
 
         try {
             $text = app(AiClient::class)->transcribe(
-                'food_analyze_audio', $path, 'clip.webm', $this->member(), 30.0,
+                'food_analyze_audio', $path, 'clip.webm', $this->member(), 'en', 30.0,
             );
         } finally {
             @unlink($path);
@@ -537,7 +537,7 @@ class AiClientTest extends TestCase
         file_put_contents($path, 'x');
 
         try {
-            app(AiClient::class)->transcribe('food_analyze_audio', $path, 'clip.webm', $this->member(), null);
+            app(AiClient::class)->transcribe('food_analyze_audio', $path, 'clip.webm', $this->member(), 'en', null);
         } finally {
             @unlink($path);
         }
