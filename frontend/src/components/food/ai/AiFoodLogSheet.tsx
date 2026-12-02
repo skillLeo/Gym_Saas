@@ -52,8 +52,29 @@ interface Props {
 
 /** How long before we admit the request is slow. */
 const SLOW_AFTER_MS = 12000;
-/** How long before we stop and offer a way out. */
-const GIVE_UP_AFTER_MS = 30000;
+/**
+ * How long before we stop and offer a way out.
+ *
+ * THIS NUMBER IS READ BY A TEST ON THE SERVER — `TheServerGivesUpBeforeTheBrowserTest`
+ * parses it out of this file — because the two sides have to agree and
+ * agreement by memory does not survive a year. Raising it is safe; LOWERING it
+ * below the server's own budget (`ai.budget.server_seconds` plus the USDA
+ * lookup after it) will fail that test, which is the point.
+ *
+ * 40 s, raised from 30. At 30 the server was allowed far more than the browser
+ * would wait — 45 s for a transcription alone — so a slow call was shown to the
+ * member as a failure while the server carried on, finished, and billed for an
+ * answer nobody would ever see. Two live voice runs on 2 December did exactly
+ * that. The server's side of that mismatch is now bounded at 26 s of provider
+ * time; this moves the browser far enough above it that the server is always
+ * the one to give up first, and the honest message the member gets is a real
+ * one.
+ *
+ * Waiting ten seconds longer for a failure is the cost, and it is bounded:
+ * nobody is trapped here. At 12 s the sheet already says "Still going. You can
+ * cancel and log this meal by hand instead", and Cancel works throughout.
+ */
+const GIVE_UP_AFTER_MS = 40000;
 
 export function AiFoodLogSheet({
   open, onClose, status, slots, defaultSlotId, date, onSaved, onLogManually, onStatusChange,

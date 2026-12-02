@@ -339,8 +339,12 @@ export async function analyze(input: AnalyzeInput, signal: AbortSignal): Promise
   const res = await api.post('/ai/food-log/analyze', form, {
     signal,
     headers: { 'Content-Type': 'multipart/form-data' },
-    // Generous, because the model genuinely takes ten seconds or so on a
-    // photo. The UI shows its own message well before this fires.
+    /*
+     * A backstop, not the limit. The sheet's own GIVE_UP_AFTER_MS aborts this
+     * request through `signal` at 40 s, and the server gives up before that
+     * again — so what remains for this to catch is a connection that stops
+     * delivering without either side noticing.
+     */
     timeout: 60000,
   });
 

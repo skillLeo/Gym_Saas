@@ -460,6 +460,72 @@ for (const locale of ['en', 'es', 'fr']) {
   await ctx.close();
 }
 
+/* ================================================================
+ * 9 — when the SERVER gives up, the member reads it in their own language.
+ *
+ * The server now stops before the browser does, which changes who reports a
+ * slow analysis: it used to be the browser aborting its own request, and the
+ * browser had wording for that in all three languages. A server failure is
+ * rendered from the English sentence the API sends — so had this come back as
+ * an ordinary outage, every Spanish and French member would have been shown
+ * English.
+ *
+ * It comes back as `timeout`, the same code the browser uses for its own
+ * give-up, and the sheet renders that from the locale file. This is the check
+ * that it really does, rather than that it ought to.
+ * ================================================================ */
+for (const locale of ['en', 'es', 'fr']) {
+  const tl = strings(locale);
+  const { ctx, page } = await journal();
+
+  /*
+   * Switched EVERY time, English included. The group before this one leaves
+   * the account in French, so an English case that assumes English finds a
+   * French page and times out looking for a button that is on screen in
+   * another language — which reads as a broken app rather than as a test that
+   * forgot to say what language it wanted.
+   */
+  if (!(await setLanguage(page, locale))) {
+    record('server-timeout', `could switch to ${locale}`, 'BLOCKED', 'language switch failed');
+    await ctx.close();
+    continue;
+  }
+
+  await page.goto(`${APP}/food-journal`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(1200);
+  await openSheet(page, tl);
+
+  /* Exactly what AiTimedOut puts on the wire, English prose and all. */
+  await analyseWith(page, (route) => route.fulfill({
+    status: 504,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      success: false,
+      error: 'That took longer than it should have. Nothing was saved — you can log this meal by hand and carry on.',
+      code: 'timeout',
+      fallback: 'manual',
+    }),
+  }), tl);
+
+  await page.waitForTimeout(2500);
+  const text = await page.locator('body').innerText();
+
+  record('server-timeout', `[${locale}] the member is told it took too long, in ${locale}`,
+    text.includes(tl('aiFood.error.timeout')) ? 'PASS' : 'FAIL');
+
+  /* The English the API sent must not be what reaches a translated screen. */
+  if (locale !== 'en') {
+    record('server-timeout', `[${locale}] the API's English sentence is not shown`,
+      text.includes('That took longer than it should have') ? 'FAIL' : 'PASS');
+  }
+
+  /* A limit on an optional convenience never closes the food journal. */
+  record('server-timeout', `[${locale}] logging by hand is still offered`,
+    text.includes(tl('aiFood.error.logManually')) ? 'PASS' : 'FAIL');
+
+  await ctx.close();
+}
+
 /* Leave the account in English for whoever runs this next. */
 {
   const { ctx, page } = await journal();

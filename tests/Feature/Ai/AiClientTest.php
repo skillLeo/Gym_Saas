@@ -295,10 +295,14 @@ class AiClientTest extends TestCase
     public function test_a_text_timeout_is_retried_because_a_second_try_still_fits(): void
     {
         /*
-         * 25 s + backoff + 25 s is about 51 seconds, and the browser waits 60.
+         * A read timeout is retried only when a FULL second attempt still fits
+         * in what is left of the request's budget. Here it does: the fake
+         * fails instantly, so the whole budget is still there and 25 s fits
+         * inside 26.
+         *
          * The measured spread on this path is a median of 5.5 s against that
-         * 25 s ceiling, so a timeout here is a bad moment rather than a slow
-         * model — exactly the case a retry is for.
+         * ceiling, so a timeout here is a bad moment rather than a slow model
+         * — exactly the case a retry is for.
          */
         config(['ai.timeouts.text' => 25]);
 
@@ -312,9 +316,15 @@ class AiClientTest extends TestCase
     public function test_a_vision_timeout_is_not_retried_because_a_second_try_does_not_fit(): void
     {
         /*
-         * 45 s + backoff + 45 s is 91 seconds. The browser gave up at 60, so a
-         * second attempt is a PHP worker held open for an answer nobody is
-         * waiting for — on a host that has very few of them.
+         * 45 s does not fit twice in a 26 s budget — it does not fit once —
+         * so the second attempt would be a PHP worker held open for an answer
+         * the browser has already stopped waiting for, on a host that has very
+         * few workers.
+         *
+         * Note what still happens on the first attempt: it is CLAMPED to what
+         * is left of the budget rather than being given the 45 s the config
+         * asks for. The ceiling in config can never buy more time than the
+         * request has.
          */
         config(['ai.timeouts.vision' => 45]);
 

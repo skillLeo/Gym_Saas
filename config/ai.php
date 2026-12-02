@@ -63,22 +63,88 @@ return [
     ],
 
     /*
-     * Timeouts.
+    |--------------------------------------------------------------------------
+    | The time budget
+    |--------------------------------------------------------------------------
+    |
+    | THE SERVER MUST GIVE UP BEFORE THE BROWSER DOES. If it does not, the
+    | member is shown "this failed" while the server is still working, and the
+    | answer it eventually buys is thrown away — paid for, logged, and seen by
+    | nobody. That is not a hypothetical: it was measured, twice, in the voice
+    | runs of 2 December 2026, and $0.000406 of that day's spend bought two
+    | results no one ever saw.
+    |
+    | The arithmetic, in the order the member's wait is actually spent:
+    |
+    |     upload + PHP boot + image re-encode        ~2 s   (no timeout of ours)
+    |     provider calls                              26 s  ← server_seconds
+    |     USDA lookup after the model answers        8.25 s (UsdaFoodData)
+    |     building and sending the response           <1 s
+    |     ------------------------------------------------
+    |     worst case on screen                       ~37 s
+    |     the browser's hard stop                     40 s  ← GIVE_UP_AFTER_MS
+    |
+    | Both halves of that are pinned by a test — TheServerGivesUpBeforeTheBrowser
+    | reads the browser's number out of AiFoodLogSheet.tsx and the USDA number
+    | out of UsdaFoodData, so moving either one without the other fails the
+    | suite rather than quietly recreating the bug.
+    */
+    'budget' => [
+        /*
+         * Everything the provider is allowed, for ALL calls in one request,
+         * measured from the moment PHP received it — so a slow upload or a
+         * heavy image re-encode comes out of this, not out of the member's
+         * patience. The voice path makes two calls and they share it.
+         */
+        'server_seconds' => (float) env('AI_SERVER_BUDGET_SECONDS', 26),
+
+        /*
+         * The shortest attempt worth making. Below this there is no point
+         * opening a connection: the answer could not arrive before the budget
+         * runs out, and an answer that arrives late is an answer nobody sees.
+         */
+        'min_attempt_seconds' => (float) env('AI_MIN_ATTEMPT_SECONDS', 5),
+    ],
+
+    /*
+     * Timeouts, per call.
      *
      * These are deliberately short. The host runs the queue in-process with no
      * proc_open, so an AI call happens inside the member's own HTTP request —
      * there is no worker to hand it to. A slow call is therefore a member
      * staring at a spinner, and PHP's own max_execution_time is the hard
      * ceiling behind all of this.
+     *
+     * CEILINGS, NOT ALLOWANCES. Each one is also clamped at run time to
+     * whatever is left of `budget.server_seconds`, so the figures below only
+     * have to be sensible on their own — the total can never exceed the
+     * budget however they are combined.
+     *
+     * Chosen against measured latencies rather than guessed. Eight live
+     * transcriptions on 2 Dec ran 3.2, 3.7, 4.8, 6.7, 8.2, 8.6, 28.7 and
+     * 45.3 s; seven text calls ran 4.1 – 11.7 s; photo calls have been
+     * measured at 5.4, 11.4 and 13.4 s. So:
+     *
+     *   transcribe 13 + text 12 = 25 s for the voice path, inside the 26 s
+     *   budget, and comfortably past the sixth-slowest transcription;
+     *   vision 20 s, half as much again as the slowest photo call seen.
+     *
+     * The two 28.7 s and 45.3 s transcriptions are cut off by this, and were
+     * already failures before it: the browser had abandoned both.
      */
     'timeouts' => [
-        'connect'    => (int) env('AI_CONNECT_TIMEOUT', 8),
-        'vision'     => (int) env('AI_VISION_TIMEOUT', 45),
-        'text'       => (int) env('AI_TEXT_TIMEOUT', 25),
-        'transcribe' => (int) env('AI_TRANSCRIBE_TIMEOUT', 45),
+        'connect'    => (int) env('AI_CONNECT_TIMEOUT', 5),
+        'vision'     => (int) env('AI_VISION_TIMEOUT', 20),
+        'text'       => (int) env('AI_TEXT_TIMEOUT', 12),
+        'transcribe' => (int) env('AI_TRANSCRIBE_TIMEOUT', 13),
     ],
 
-    /* One retry only, on 429 and 5xx. Milliseconds to wait before it. */
+    /*
+     * One retry only, on 429 and 5xx. Milliseconds to wait before it.
+     *
+     * Whether the retry happens at all is decided against the budget above,
+     * not by this number alone — see AiClient::send().
+     */
     'retry' => [
         'attempts'    => 2,
         'backoff_ms'  => (int) env('AI_RETRY_BACKOFF_MS', 1200),

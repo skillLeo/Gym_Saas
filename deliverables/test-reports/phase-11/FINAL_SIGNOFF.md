@@ -704,3 +704,120 @@ that is how this bug was found. **Nothing about this fix makes a synthesiser a
 substitute for a person.** What it does remove is the guess: the provider is
 now told which language it is listening to, so an accent can no longer change
 the alphabet the member reads back.
+
+---
+
+## Added after sign-off — the server now gives up before the browser does
+
+This is the timing mismatch reported in the section above, fixed. It was the
+one open item from that pass: not a wrong answer on screen, but a true answer
+nobody was waiting for, paid for out of Kelvin's budget.
+
+### What was wrong
+
+Two numbers in two languages in two folders, and they disagreed:
+
+| | before | |
+|---|---|---|
+| The browser stopped waiting after | **30 s** | `GIVE_UP_AFTER_MS` |
+| The server allowed a transcription | **45 s** | `AI_TRANSCRIBE_TIMEOUT` |
+| …and then the call that reads the transcript | **+25 s** | `AI_TEXT_TIMEOUT` |
+| …and would retry either of them | **×2 + 1.2 s** | |
+
+So on the voice path the server could spend a minute and a half on a request
+the browser had abandoned at thirty seconds. The member was told it had
+failed, and was telling the truth about their own screen — but the server
+finished, the provider was paid, and the answer went in the bin. It happened
+twice in live runs on 2 December and cost $0.000406 for nothing. The photo
+path had the same gap: 45 s of vision against 30 s of patience.
+
+### What changed
+
+**One budget for the whole request, not one timeout per call.** The server now
+gets **26 seconds of provider time**, measured from the moment PHP received
+the request — so a slow upload or a heavy image re-encode comes out of the
+provider's share rather than out of the member's patience, and the voice
+path's two calls share one allowance instead of each taking a fresh one.
+Every attempt is clamped to what is actually left, and a retry only happens if
+it still fits.
+
+| | after | |
+|---|---|---|
+| Browser gives up | **40 s** | raised, see below |
+| Server's provider budget | **26 s** | voice = transcribe 13 + text 12 = 25; photo = vision 20 |
+| USDA lookup after the model answers | **8.25 s** | unchanged, and it is inside the same wait |
+| **Worst case on screen** | **~34 s** | with ~6 s to spare |
+
+**The browser's limit went up from 30 s to 40 s rather than the server's
+coming all the way down, and that is a judgement worth stating.** Squeezing
+the server under 30 s meant about 18 s for provider calls once the USDA lookup
+is paid for — and voice is two calls. Measured latencies on 2 December were
+3.2 – 8.6 s for transcription and 4.1 – 11.7 s for the analysis, so a merely
+slow-but-working voice log would have started failing. Ten more seconds of
+patience buys the room for both calls to be slow and still succeed, and nobody
+is trapped waiting it out: at 12 s the sheet already says "Still going. You can
+cancel and log this meal by hand instead", and Cancel works throughout.
+
+**A server give-up now says so, in the member's language.** It returns
+`timeout` — the same code the browser uses when it is the one that gives up —
+and the sheet renders that from the locale files. Reported as an ordinary
+outage it would have shown the API's English sentence to Spanish and French
+members, which is what a 503 does on this screen. Eight browser checks hold
+that: the wording appears in en/es/fr, the English prose does not reach a
+translated screen, and manual logging is still offered on all three.
+
+**Nothing else moved.** `AI_TEMPERATURE` is still unset. A failed call still
+writes its usage row with a cost of zero, so the cap and the daily count see
+the attempt exactly as before. Every AI failure still offers manual logging.
+
+### Tests
+
+| | |
+|---|---|
+| `TheServerGivesUpBeforeTheBrowserTest` | **10 tests.** It reads `GIVE_UP_AFTER_MS` out of `AiFoodLogSheet.tsx` and the lookup timeouts out of `UsdaFoodData`, then does the arithmetic for voice and for photo — the two numbers cannot be compared at run time, so the test is the only thing that can compare them at all. It also pins the behaviour: nothing is sent when there is no time left, running out of time is reported as a timeout and not as an outage, a real outage is still an outage, the usage row is still written at zero cost, and an image is still discarded when the call times out |
+| Reverted-fix check | **9 of the 10 fail** with the change reverted. Reverting only the browser's number fails it with the arithmetic spelled out: *"A voice analysis can take 34.25s on the server (26.00s of provider calls + 8.25s of USDA lookup) but the browser stops waiting after 30.00s"* |
+| `signoff-regressions.mjs` | **8 new browser checks**, the language ones above |
+
+A deliberate trap in the test: a missing budget reads as zero, and zero would
+make every sum pass while nothing at all bounded the request. Deleting the
+budget therefore fails the test rather than satisfying it.
+
+### The Say flow, live, under the new ceilings
+
+The whole point of a tighter timeout is that it must not start cutting off
+work that was going to succeed. So the four live voice runs were done again
+against the new numbers, and all four passed first time — no re-runs, where
+the previous pass needed two:
+
+| Case | Transcription took | Result |
+|---|---|---|
+| `say-en` | 3.9 s | *"Two eggs and a slice of toast."* |
+| `say-es` | 4.9 s | *"Un plátano y dos huevos."* |
+| `say-fr` | 3.6 s | *"Une banane et deux œufs."* |
+| `say-en-one-word` | 3.0 s | *"Banana."* |
+
+Against a 13-second ceiling, the slowest was 4.9. `results-voice-language-budget.json`.
+
+### Gates after this change
+
+| | |
+|---|---|
+| `php artisan test` | **331 tests, 1,329 assertions**, all passing (was 321/1,295) |
+| `node tests/browser/phase11/signoff-regressions.mjs` | **39 checks, 0 failed** (was 31) |
+| `node tests/browser/phase11/voice-language.mjs` | **4 cases, 29 checks, 0 failed**, in one run |
+| `npx tsc --noEmit` | clean, exit 0 |
+| `npx next build` | **Compiled successfully in 32.6s**, exit 0 |
+| `npm run lint` | **211 problems (115 errors)** — the same pre-existing baseline again |
+
+Live cost for this change: **8 calls, $0.002408**. Phase 11 month to date:
+**$0.007239 of the $8.00 cap**.
+
+### One thing to watch on the host
+
+PHP's own `max_execution_time` sits behind all of this, and the worst case is
+now a request that can legitimately run for about 35 seconds. On Linux that
+limit counts CPU time rather than time spent waiting on a socket, so a request
+that is mostly waiting for OpenAI does not approach it — but if the host is
+ever configured with a hard wall-clock limit below 40 seconds, it will cut in
+before either of the numbers above and the member will get a bare 500 instead
+of a sentence. Worth one line in the host checklist rather than a change here.

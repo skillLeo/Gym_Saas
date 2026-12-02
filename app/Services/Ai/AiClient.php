@@ -6,6 +6,7 @@ use App\Models\AiUsageLog;
 use App\Models\User;
 use App\Services\Ai\Exceptions\AiInvalidResponse;
 use App\Services\Ai\Exceptions\AiLimitReached;
+use App\Services\Ai\Exceptions\AiTimedOut;
 use App\Services\Ai\Exceptions\AiUnavailable;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -34,19 +35,16 @@ use Illuminate\Support\Facades\Log;
 class AiClient
 {
     /**
-     * How long the browser will wait before it stops caring.
+     * A request start further in the past than this is not a request start.
      *
-     * `frontend/src/lib/aiFoodLog.ts` sets a 60-second axios timeout on the
-     * analyse call. Work that runs past it is work nobody is waiting for: the
-     * member has an error on screen and a manual-logging button, while a PHP
-     * worker on a host with few of them is still held open.
-     *
-     * 55, not 60, to leave the response room to get back through the app. It
-     * is what separates the two cases: text is 25 s, so two attempts and the
-     * backoff come to 51.2 and fit; vision and transcription are 45 s, so two
-     * come to 91.2 and do not.
+     * The budget is measured from when PHP received the request, which is the
+     * same clock the browser's own patience runs on. A console command, a
+     * queued job or a test harness has no such moment — what it has is a
+     * process that started whenever it started, which would read as a budget
+     * that expired long ago and refuse every call. Anything older than this
+     * is treated as "no request", and the budget starts now instead.
      */
-    private const CLIENT_PATIENCE_SECONDS = 55;
+    private const STALE_REQUEST_SECONDS = 120;
 
     /**
      * The vocabulary hint sent with a recording, per language.
@@ -67,6 +65,9 @@ class AiClient
         'es' => 'Una nota breve hablada que describe la comida y la bebida consumidas, con cantidades.',
         'fr' => 'Une courte note orale décrivant les aliments et les boissons consommés, avec les quantités.',
     ];
+
+    /** @see deadline() — one budget per request, not one per call. */
+    private ?float $deadline = null;
 
     public function __construct(
         private readonly AiGate $gate,
@@ -149,11 +150,11 @@ class AiClient
 
         $started = microtime(true);
 
-        [$response, $error] = $this->send(
+        [$response, $error, $ranOutOfTime] = $this->send(
             'POST',
             '/responses',
             $payload,
-            (int) config("ai.timeouts.{$kind}"),
+            (float) config("ai.timeouts.{$kind}"),
         );
 
         $latency = (int) round((microtime(true) - $started) * 1000);
@@ -161,7 +162,7 @@ class AiClient
         if ($error !== null) {
             $this->log($user, $feature, $model, null, null, 0.0, 'unavailable', $latency);
 
-            throw new AiUnavailable($error);
+            throw $ranOutOfTime ? new AiTimedOut($error) : new AiUnavailable($error);
         }
 
         $body   = $response->json() ?? [];
@@ -225,7 +226,7 @@ class AiClient
          */
         $language = isset(self::VOCABULARY_HINTS[$language]) ? $language : 'en';
 
-        [$response, $error] = $this->send(
+        [$response, $error, $ranOutOfTime] = $this->send(
             'POST',
             '/audio/transcriptions',
             [
@@ -253,7 +254,7 @@ class AiClient
                  */
                 'prompt' => self::VOCABULARY_HINTS[$language],
             ],
-            (int) config('ai.timeouts.transcribe'),
+            (float) config('ai.timeouts.transcribe'),
             attachment: ['path' => $path, 'name' => $filename],
         );
 
@@ -262,7 +263,7 @@ class AiClient
         if ($error !== null) {
             $this->log($user, $feature, $model, null, null, 0.0, 'unavailable', $latency);
 
-            throw new AiUnavailable($error);
+            throw $ranOutOfTime ? new AiTimedOut($error) : new AiUnavailable($error);
         }
 
         /*
@@ -327,24 +328,66 @@ class AiClient
      * log only; the provider's own message is never shown to a member, because
      * it can quote our request back at us.
      *
-     * @return array{0: Response|null, 1: string|null}
+     * The third element says the budget, not the provider, is what ended it:
+     * either we ran out of time waiting or there was not enough left to be
+     * worth asking. The member is told something different in that case — that
+     * it took too long, which is true — so the two are not merged.
+     *
+     * @return array{0: Response|null, 1: string|null, 2: bool}
      */
     private function send(
         string $method,
         string $path,
         array $payload,
-        int $timeout,
+        float $timeout,
         ?array $attachment = null,
     ): array {
-        $attempts  = max(1, (int) config('ai.retry.attempts'));
-        $lastError = 'AI request failed.';
-        $startedAt = microtime(true);
+        $attempts    = max(1, (int) config('ai.retry.attempts'));
+        $lastError   = 'AI request failed.';
+        $outOfTime   = false;
+        $minAttempt  = (float) config('ai.budget.min_attempt_seconds');
+        $backoff     = max(0, (int) config('ai.retry.backoff_ms')) / 1000;
+        $startedAt   = microtime(true);
 
         for ($attempt = 1; $attempt <= $attempts; $attempt++) {
+            /*
+             * WHAT IS LEFT, NOT WHAT WAS ASKED FOR.
+             *
+             * The configured timeout is a ceiling on one call; the budget is
+             * the ceiling on the whole request, and it is the one the member's
+             * browser is also counting against. On the voice path this is what
+             * stops a slow transcription from spending the analysis's time as
+             * well: whatever transcription used is simply gone when the second
+             * call measures what is left.
+             */
+            $remaining = $this->budgetRemaining();
+            $allowed   = min($timeout, $remaining);
+
+            if ($allowed < $minAttempt) {
+                /*
+                 * Not enough time left to be worth asking. Sending anyway buys
+                 * an answer that arrives after the browser has stopped
+                 * listening — billed, logged, and seen by nobody.
+                 */
+                Log::warning('AI request not attempted: out of time', [
+                    'path'          => $path,
+                    'attempt'       => $attempt,
+                    'remaining_ms'  => (int) round($remaining * 1000),
+                    'needed_ms'     => (int) round($minAttempt * 1000),
+                ]);
+
+                return [null, 'Ran out of time before the AI could answer.', true];
+            }
+
             try {
                 $request = Http::withToken((string) config('ai.api_key'))
-                    ->timeout($timeout)
-                    ->connectTimeout((int) config('ai.timeouts.connect'))
+                    ->timeout($allowed)
+                    /*
+                     * Never below 1: Guzzle reads a connect timeout of 0 as
+                     * "wait forever", which is the opposite of what clamping
+                     * it to the time left is for.
+                     */
+                    ->connectTimeout(max(1, (int) min((float) config('ai.timeouts.connect'), $allowed)))
                     ->acceptJson();
 
                 if ($attachment !== null) {
@@ -359,7 +402,7 @@ class AiClient
                 }
 
                 if ($response->successful()) {
-                    return [$response, null];
+                    return [$response, null, false];
                 }
 
                 $status = $response->status();
@@ -383,9 +426,10 @@ class AiClient
                 ]);
 
                 $lastError = "Provider returned HTTP {$status}.";
+                $outOfTime = false;
 
                 if (! $retryable) {
-                    return [null, $lastError];
+                    return [null, $lastError, false];
                 }
             } catch (\Throwable $e) {
                 /*
@@ -400,55 +444,114 @@ class AiClient
                  * and is working on it; asking again does not make the first
                  * one stop, so it costs a second call and doubles the wait for
                  * an answer that was already late — and the member is watching
-                 * a browser that gives up at 60 seconds.
+                 * a browser that has its own limit.
                  *
-                 * So a timeout is retried only when a second attempt still
-                 * fits inside that. For text (25 s) it does: 25 + 1.2 + 25 is
-                 * 51 seconds, and the measured spread is a median of 5.5 s
-                 * against a 25 s ceiling, so a timeout there really is a bad
-                 * moment rather than a slow model. For vision (45 s) it does
-                 * not: 45 + 1.2 + 45 is 91 seconds of a PHP worker, on a host
-                 * with few of them, for a member who left thirty seconds ago.
+                 * So a timeout is retried only when a FULL second attempt
+                 * still fits in what is left of the request's budget. A
+                 * connection that never landed is cheaper: it only needs
+                 * enough time left to be worth trying.
                  *
                  * Refusing both — which this did first — threw away the one
-                 * that was worth having.
+                 * that was worth having. Judging them against a fixed figure
+                 * rather than the budget, which is what replaced it, let the
+                 * voice path spend 45 s on transcription and then start a
+                 * second call the browser would never wait for.
                  */
                 $timedOut = $this->isTimeout($e);
                 $elapsed  = microtime(true) - $startedAt;
 
-                /*
-                 * Judged on the CONFIGURED timeout, not on how long this
-                 * attempt actually took. For a timeout those are the same
-                 * number by definition, and using the measured one makes the
-                 * rule untestable — a fake that fails instantly then "fits"
-                 * and retries, which is the opposite of what happens in
-                 * production.
-                 */
-                $wouldFit = ($timeout * 2) + ((int) config('ai.retry.backoff_ms') / 1000)
-                    <= self::CLIENT_PATIENCE_SECONDS;
+                $needed   = $timedOut ? $timeout : $minAttempt;
+                $wouldFit = $this->budgetRemaining() >= ($backoff + $needed);
 
                 Log::warning('AI request could not be completed', [
-                    'path'       => $path,
-                    'exception'  => $e::class,
-                    'attempt'    => $attempt,
-                    'timed_out'  => $timedOut,
-                    'elapsed_ms' => (int) round($elapsed * 1000),
-                    'retrying'   => ! $timedOut || $wouldFit,
+                    'path'         => $path,
+                    'exception'    => $e::class,
+                    'attempt'      => $attempt,
+                    'timed_out'    => $timedOut,
+                    'elapsed_ms'   => (int) round($elapsed * 1000),
+                    'remaining_ms' => (int) round($this->budgetRemaining() * 1000),
+                    'retrying'     => $wouldFit && $attempt < $attempts,
                 ]);
 
-                $lastError = 'Could not reach the AI provider.';
+                /*
+                 * A timeout IS the budget running out as far as the member is
+                 * concerned — the provider had our request and did not answer
+                 * in the time it was given — so it is reported as one, and
+                 * they are told it took too long rather than that the service
+                 * is down.
+                 */
+                $lastError = $timedOut
+                    ? 'The AI did not answer in the time it was given.'
+                    : 'Could not reach the AI provider.';
+                $outOfTime = $timedOut;
 
-                if ($timedOut && ! $wouldFit) {
-                    return [null, $lastError];
+                if (! $wouldFit) {
+                    return [null, $lastError, $outOfTime];
                 }
             }
 
             if ($attempt < $attempts) {
-                usleep(max(0, (int) config('ai.retry.backoff_ms')) * 1000);
+                usleep((int) round($backoff * 1_000_000));
             }
         }
 
-        return [null, $lastError];
+        return [null, $lastError, $outOfTime];
+    }
+
+    /**
+     * How much of this request's provider budget is left, in seconds.
+     *
+     * Measured from the moment PHP received the request, which is the same
+     * clock the browser's own patience is running on — so a slow upload or a
+     * heavy image re-encode comes out of the provider's share rather than out
+     * of the member's. Every call in one request draws on the same budget;
+     * the voice path makes two and they share it.
+     */
+    private function budgetRemaining(): float
+    {
+        return $this->deadline() - microtime(true);
+    }
+
+    /**
+     * When this request's provider budget expires.
+     *
+     * Worked out once and kept, so that two calls in one request cannot each
+     * decide they have a full budget.
+     */
+    private function deadline(): float
+    {
+        if ($this->deadline !== null) {
+            return $this->deadline;
+        }
+
+        $budget = (float) config('ai.budget.server_seconds');
+        $now    = microtime(true);
+        $from   = $now;
+
+        /*
+         * INSIDE AN HTTP REQUEST the budget runs from the moment PHP received
+         * it, which is the same instant the browser started counting. That is
+         * what makes the upload and the image re-encode come out of the
+         * provider's share rather than out of the member's patience, and it is
+         * what makes two instances of this class — the controller has one, the
+         * analyzer another — agree without having to be told.
+         *
+         * ON THE COMMAND LINE there is no such moment. `REQUEST_TIME_FLOAT`
+         * there is when the PROCESS started, which in a test run is minutes
+         * ago and reads as a budget that expired long before the call was
+         * made; an early version of this refused every call in the second half
+         * of the suite and passed in the first, which is the worst way for a
+         * clock to be wrong. So console work measures from its own first call.
+         */
+        if (! app()->runningInConsole()) {
+            $received = (float) (request()?->server('REQUEST_TIME_FLOAT') ?? 0);
+
+            if ($received > 0 && ($now - $received) <= self::STALE_REQUEST_SECONDS) {
+                $from = $received;
+            }
+        }
+
+        return $this->deadline = $from + $budget;
     }
 
     /**
