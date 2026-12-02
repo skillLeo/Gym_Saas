@@ -20,7 +20,7 @@
  */
 import {
   APP, browser, context, mouseClick, record, results,
-  signIn, strings, typeInto, writeResults,
+  setLanguage, signIn, strings, typeInto, writeResults,
 } from './harness.mjs';
 
 const EMAIL = process.env.P11_ACCOUNT ?? 'signoff-live@example.test';
@@ -75,6 +75,23 @@ const HALF_OVERLAP_DRAFT = (confidence) => ({
 
 const b = await browser();
 
+/*
+ * ENGLISH FIRST, before any group runs.
+ *
+ * Language now lives on the ACCOUNT, not on the browser, so a previous run
+ * that switched to Spanish and then crashed leaves the account in Spanish —
+ * and every English selector below then times out, which reads like the app
+ * is broken. The language group at the end restores English on its way out;
+ * this is the belt to that braces.
+ */
+{
+  const ctx = await context(b, 'desktop');
+  const page = await ctx.newPage();
+  await signIn(page, EMAIL, PASSWORD);
+  await setLanguage(page, 'en');
+  await ctx.close();
+}
+
 async function journal(viewport = 'desktop') {
   const ctx = await context(b, viewport);
   const page = await ctx.newPage();
@@ -84,23 +101,32 @@ async function journal(viewport = 'desktop') {
   return { ctx, page };
 }
 
-async function openSheet(page) {
-  await mouseClick(page, page.locator(`button:has-text("${t('aiFood.entry.title')}")`).first());
+/*
+ * `tr` defaults to English but must be passed the locale's own strings once
+ * the language has been switched — otherwise these look for an English button
+ * on a Spanish page and time out, which is a bug in the test rather than in
+ * the app, and a confusing one to read.
+ */
+async function openSheet(page, tr = t) {
+  await mouseClick(page, page.locator(`button:has-text("${tr('aiFood.entry.title')}")`).first());
   await wait(900);
 
-  const accept = page.locator(`button:has-text("${t('aiFood.consent.accept')}")`).first();
+  const accept = page.locator(`button:has-text("${tr('aiFood.consent.accept')}")`).first();
   if (await accept.count()) {
     await mouseClick(page, accept);
     await wait(700);
   }
 }
 
-async function analyseWith(page, fulfil) {
+async function analyseWith(page, fulfil, tr = t) {
   await page.route('**/ai/food-log/analyze', fulfil);
   await typeInto(page, page.locator('#ai-food-text'), 'a Snickers bar');
   await wait(300);
-  await mouseClick(page, page.locator(`button:has-text("${t('aiFood.choose.analyseText')}")`).first());
+  await mouseClick(page, page.locator(`button:has-text("${tr('aiFood.choose.analyseText')}")`).first());
 }
+
+/** Occurrences of `needle` in `haystack`. */
+const countOf = (haystack, needle) => haystack.split(needle).length - 1;
 
 const focusInfo = (page) => page.evaluate(() => {
   const a = document.activeElement;
@@ -357,6 +383,87 @@ for (const [reason, expectRetry] of [['rate_limit', true], ['cap_reached', false
   record('focus-restore', 'Escape returns focus to the button that opened the sheet',
     !focus.isBody && focus.tag === 'button' ? 'PASS' : 'FAIL', JSON.stringify(focus));
 
+  await ctx.close();
+}
+
+/* ================================================================
+ * 8 — the preparation the lookup used is shown on the row, read-only, in
+ *     every language.
+ *
+ * It decides which database entry the calories come from — chicken breast is
+ * 119 kcal/100 g raw and 165 roasted — and until this was shown a member
+ * could see the number without being told which of the two they had got.
+ * That was the one thing on the review screen the "you check everything
+ * before it is saved" promise did not actually cover.
+ *
+ * `unknown` renders nothing on purpose: after the server fix it means no
+ * preparation was applied to the search at all, so there is nothing to
+ * report, and a row reading "counted as not known" would be noise on every
+ * banana.
+ * ================================================================ */
+for (const locale of ['en', 'es', 'fr']) {
+  const tl = strings(locale);
+  const { ctx, page } = await journal();
+
+  if (locale !== 'en' && !(await setLanguage(page, locale))) {
+    record('preparation', `could switch to ${locale}`, 'BLOCKED', 'language switch failed');
+    await ctx.close();
+    continue;
+  }
+
+  await page.goto(`${APP}/food-journal`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(1200);
+  await openSheet(page, tl);
+
+  const grilled = HALF_OVERLAP_DRAFT('high');
+  grilled.data.items[0].label = 'grilled chicken breast';
+  grilled.data.items[0].match_uncertain = false;
+  grilled.data.items[0].preparation = 'grilled';
+  grilled.data.items[0].usda_matches[0].name =
+    'Chicken, broilers or fryers, breast, meat only, cooked, roasted';
+
+  /* A second row the model could not call, to prove `unknown` stays silent. */
+  const unknownRow = JSON.parse(JSON.stringify(grilled.data.items[0]));
+  unknownRow.label = 'a banana';
+  unknownRow.preparation = 'unknown';
+  unknownRow.usda_matches[0].name = 'Bananas, raw';
+  grilled.data.items.push(unknownRow);
+
+  await analyseWith(page, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(grilled),
+  }), tl);
+  await wait(2500);
+
+  const text = await page.locator('body').innerText();
+
+  /* strings() throws on a missing key, so an untranslated locale fails here
+   * rather than silently passing against an English fallback. */
+  const expected = tl('aiFood.review.preparation', { prep: tl('aiFood.review.prep.grilled') });
+
+  record('preparation', `[${locale}] the row says which preparation was counted`,
+    text.includes(expected) ? 'PASS' : 'FAIL', expected);
+
+  /* The WHOLE phrase, not the bare word: the food label on this row is
+   * "grilled chicken breast", so counting "grilled" alone counts the label
+   * too and this assertion failed on its first run for that reason. */
+  record('preparation', `[${locale}] and only on the row that has one`,
+    countOf(text, expected) === 1 ? 'PASS' : 'FAIL', `${countOf(text, expected)} occurrence(s)`);
+
+  record('preparation', `[${locale}] an unknown preparation shows no line`,
+    text.includes('unknown') || text.includes('Unknown') ? 'FAIL' : 'PASS');
+
+  if (locale !== 'en') {
+    record('preparation', `[${locale}] the English wording is not left on screen`,
+      text.includes(t('aiFood.review.preparation', { prep: 'grilled' })) ? 'FAIL' : 'PASS');
+  }
+
+  await ctx.close();
+}
+
+/* Leave the account in English for whoever runs this next. */
+{
+  const { ctx, page } = await journal();
+  await setLanguage(page, 'en');
   await ctx.close();
 }
 

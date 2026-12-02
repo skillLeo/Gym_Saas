@@ -342,23 +342,21 @@ a scratch `.env` will reach for the same filename.
 
 ## Known gaps — things that are not finished
 
-**The preparation the AI assumed is invisible and cannot be changed.** The
-model reports it (`fried`, `grilled`, `raw`, `roasted`), the backend uses it to
-steer the lookup — which is why "fried eggs" lands on the fried egg row — and
-the review screen never shows it. Preparation is the single largest error
-source in this feature: raw chicken is 119 kcal/100 g and roasted is 165, a
-**39%** difference on a food the AI identified perfectly. A member who sees a
-wrong raw/cooked choice can only escape it through "Search for this food", and
-the three offered alternatives are usually the same preparation family.
+**The preparation can now be seen, but still not changed directly.**
+*Updated after the sign-off: the read-only label was added on request — see
+"Added after sign-off" at the end of this document.* Each row now says
+"Counted as grilled" in the member's own language, so the choice that decides
+which database entry the calories came from is visible. Preparation is the
+single largest error source in this feature: raw chicken is 119 kcal/100 g and
+roasted is 165, a **39%** difference on a food the AI identified perfectly.
 
-Two reviewers confirmed independently that `preparation` appears nowhere in the
-frontend. **Not built in this pass**, because an editable control is a new
-feature and the brief said not to build any. The backend comment that claimed
-the review screen shows it has been corrected, because a stale comment is how
-the next person concludes the work was done. This belongs on the written list
-of what the feature does not do yet, in Kelvin's words — the one sentence that
-must not be said to him is that the member can correct everything the AI got
-wrong.
+What is still true is that a member who sees a wrong raw/cooked choice cannot
+correct it in place — they change it by picking a different entry in "Which
+food", and the three offered alternatives are usually the same preparation
+family. An editable preparation field that re-ran the lookup would be a new
+feature and has not been built. This belongs on the written list of what the
+feature does not do yet, in Kelvin's words — the one sentence that must not be
+said to him is that the member can correct everything the AI got wrong.
 
 **Meal slot names stay English in Spanish and French.** "Meal 1", "Snack 1"
 are seeded account data, not missing translation keys, so this needs either
@@ -489,3 +487,65 @@ recorded it. The adversarial reviewer checked the one diff that could have
 affected its results and confirmed it did not; the fresh verifier ran entirely
 after all six files had settled. Next time the fixes should wait for the
 testers to finish.
+
+---
+
+## Added after sign-off — the preparation label
+
+Requested after the pass above, explicitly scoped as no new features: show the
+preparation as a **read-only** label on each AI result row, in all three
+languages.
+
+Each row now reads **"Counted as grilled"** (es *"Contado como a la plancha"*,
+fr *"Compté comme grillé"*) in muted secondary text under the food name. It
+covers the six real values — raw, cooked, boiled, fried, baked, grilled —
+which is the closed set the model's schema allows.
+
+**One thing had to change behind it, and it matters.** The row shows the
+preparation the **database lookup actually used**, which is not always the one
+the model stated. On the photo path an item the model cannot call is looked up
+as *cooked*, because food on a plate usually is. Rendering the raw answer would
+have put "we could not tell" beside a cooked calorie figure — a label that
+contradicts the number next to it, which is worse than no label at all. The
+server now reports the effective value, tracked per item rather than per food
+name so that "raw chicken and grilled chicken" in one meal cannot collapse into
+one answer.
+
+**`unknown` deliberately renders nothing.** After that change it means no
+preparation was applied to the search at all, so there is genuinely nothing to
+report and silence is accurate. A line reading "counted as not known" would be
+noise on every banana. Verified on screen: a grilled-chicken row carries the
+label and a banana row beside it does not.
+
+**Still not built:** changing the preparation in place. The member corrects it
+through "Which food", the control that already exists.
+
+### Tests
+
+| | |
+|---|---|
+| `AiFoodLogTest` | 4 new: the stated value is reported; **a photo reports `cooked` when the model could not tell**; typed text keeps `unknown` rather than assuming; two items sharing a label keep their own preparations |
+| `signoff-regressions.mjs` | 11 new browser checks — the label appears in en/es/fr, only on the row that has one, with no English left on a translated screen, and nothing at all for `unknown` |
+
+The photo test was confirmed to **fail** with the change reverted, answering
+`'unknown'` where it should answer `'cooked'` — so it is pinning real
+behaviour rather than passing either way.
+
+Two bugs in the new browser checks were found and fixed while writing them,
+both mine: counting the bare word "grilled" also counted the food label
+"grilled chicken breast", and the helpers used English selectors after the
+language had been switched. The suite now also forces English before any group
+runs, so a crashed run that left the account in Spanish cannot make the next
+run look like a broken app.
+
+### Gates after this change
+
+| | |
+|---|---|
+| `php artisan test` | **313 tests, 1,268 assertions**, all passing |
+| `node tests/browser/phase11/signoff-regressions.mjs` | **31 checks, 0 failed** |
+| `npx tsc --noEmit` | clean |
+| `npx next build` | **Compiled successfully**, exit 0 |
+| `npm run lint` | **211 problems (115 errors)** — byte-for-byte the pre-existing baseline; this change added none |
+
+Screenshots: `signoff-screenshots/PREP-phone-390.png`, `PREP-desktop-1440.png`.

@@ -24,6 +24,20 @@ import api from '@/lib/api';
 import { useI18nStore } from '@/store/i18nStore';
 import { perServing, rowNutrition, type Draft, type ReviewRow, type UsdaMatch } from '@/lib/aiFoodLog';
 
+/**
+ * The preparations that get a label on a row, and the whole list of them.
+ *
+ * Mirrors the closed enum in `FoodAnalyzer::SCHEMA` — the model cannot return
+ * anything else and the strict schema rejects the response if it tries. Named
+ * here anyway so that a seventh value added server-side shows up as a missing
+ * label rather than as `t()` humanising the key into a wrongly-capitalised,
+ * untranslated English word ("Counted as Steamed") in all three languages.
+ *
+ * `unknown` is deliberately absent: it means no preparation was applied to
+ * the lookup, so there is nothing to tell the member.
+ */
+const PREPARATIONS = ['raw', 'cooked', 'boiled', 'fried', 'baked', 'grilled'];
+
 interface Props {
   draft: Draft;
   rows: ReviewRow[];
@@ -251,6 +265,37 @@ function Row({
               have done exactly what it asked reads as the app ignoring them.
               It was computed once against the first match and never looked at
               again. */}
+          {/*
+              WHICH PREPARATION THE NUMBER IS FOR. Read-only, and it is a
+              fact rather than a caution, so it sits above the warning.
+
+              This decides which database entry the calories came from, and
+              it is the biggest single error this feature can make without
+              looking wrong: chicken breast is 119 kcal/100 g raw and 165
+              roasted, a 39% difference on a food identified perfectly. Until
+              this was shown, a member could see the number without being
+              told which of the two they had got, which is the one thing the
+              "check everything before it is saved" promise did not cover.
+
+              `unknown` and absent both render nothing, deliberately. After
+              the server fix that sends the preparation the LOOKUP used
+              rather than the model's raw answer, `unknown` now means no
+              preparation was applied to the search at all — so there is
+              genuinely nothing to report, and silence is accurate rather
+              than a gap. A row reading "counted as not known" would be noise
+              on every banana.
+
+              Changing it is done through "Which food" below, which already
+              lists the alternatives. An editable preparation field that
+              re-ran the lookup would be a new feature.
+          */}
+          {PREPARATIONS.includes(row.preparation ?? '') && (
+            <p className="text-caption text-content-secondary">
+              {t('aiFood.review.preparation', {
+                prep: t(`aiFood.review.prep.${row.preparation}`),
+              })}
+            </p>
+          )}
           {(row.confidence === 'low' || row.uncertain) && !row.corrected && (
             <p className="text-caption text-warning">{t('aiFood.review.checkThisOne')}</p>
           )}

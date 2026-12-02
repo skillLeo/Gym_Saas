@@ -334,6 +334,103 @@ class AiFoodLogTest extends TestCase
             ->assertJsonPath('data.food_database_unavailable', false);
     }
 
+    /* --------------------------------------------- which preparation? */
+
+    /**
+     * The preparation reaches the member, because the review screen shows it.
+     *
+     * It decides which database entry the calories come from — chicken breast
+     * is 119 kcal/100 g raw and 165 roasted — so a member who cannot see it
+     * cannot tell a 39% error from a correct answer.
+     */
+    public function test_the_preparation_the_lookup_used_is_reported(): void
+    {
+        $this->fakeAll(
+            ['food_found' => true, 'items' => [[
+                'label' => 'chicken breast', 'search_name' => 'chicken breast', 'preparation' => 'grilled',
+                'quantity' => 150, 'unit' => 'g', 'grams' => 150, 'confidence' => 'high',
+            ]]],
+        );
+
+        $this->postJson('/api/ai/food-log/analyze', ['text' => '150g grilled chicken breast'])
+            ->assertOk()
+            ->assertJsonPath('data.items.0.preparation', 'grilled');
+    }
+
+    /**
+     * A PHOTO reports `cooked` for an item the model could not call.
+     *
+     * This is the case that makes the label honest rather than decorative.
+     * `withUsdaMatches(assumeCooked: true)` looks an unknown item up as
+     * cooked, because food on a plate usually is — so the number on the row
+     * is the cooked one. Reporting the model's raw "unknown" would have put
+     * "we could not tell" beside a cooked calorie figure, and a label that
+     * contradicts the number next to it is worse than no label.
+     */
+    public function test_a_photo_reports_cooked_when_the_model_could_not_tell(): void
+    {
+        $this->fakeAll(
+            ['food_found' => true, 'items' => [[
+                'label' => 'apple', 'search_name' => 'apple', 'preparation' => 'unknown',
+                'quantity' => 1, 'unit' => 'piece', 'grams' => 182, 'confidence' => 'medium',
+            ]]],
+        );
+
+        $this->postJson('/api/ai/food-log/analyze', ['image' => UploadedFile::fake()->image('plate.jpg', 800, 600)])
+            ->assertOk()
+            // Not 'unknown': the lookup used 'cooked', so that is what is said.
+            ->assertJsonPath('data.items.0.preparation', 'cooked');
+    }
+
+    /**
+     * Typed and spoken descriptions get no such assumption.
+     *
+     * "a banana and some almonds" is not a plated meal, so an unknown stays
+     * unknown — and the review screen then shows no preparation line at all,
+     * which is accurate because none was applied to the search.
+     */
+    public function test_typed_text_keeps_unknown_rather_than_assuming_cooked(): void
+    {
+        $this->fakeAll(
+            ['food_found' => true, 'items' => [[
+                'label' => 'apple', 'search_name' => 'apple', 'preparation' => 'unknown',
+                'quantity' => 1, 'unit' => 'piece', 'grams' => 182, 'confidence' => 'medium',
+            ]]],
+        );
+
+        $this->postJson('/api/ai/food-log/analyze', ['text' => 'an apple'])
+            ->assertOk()
+            ->assertJsonPath('data.items.0.preparation', 'unknown');
+    }
+
+    /**
+     * Two items sharing a label keep their own preparations.
+     *
+     * The effective preparation is tracked per index rather than per label
+     * precisely so that this cannot collapse — "chicken, raw" and "chicken,
+     * grilled" in one meal would otherwise overwrite each other.
+     */
+    public function test_two_items_with_the_same_label_keep_their_own_preparations(): void
+    {
+        $this->fakeAll(
+            ['food_found' => true, 'items' => [
+                [
+                    'label' => 'chicken', 'search_name' => 'chicken', 'preparation' => 'raw',
+                    'quantity' => 100, 'unit' => 'g', 'grams' => 100, 'confidence' => 'high',
+                ],
+                [
+                    'label' => 'chicken', 'search_name' => 'chicken', 'preparation' => 'grilled',
+                    'quantity' => 100, 'unit' => 'g', 'grams' => 100, 'confidence' => 'high',
+                ],
+            ]],
+        );
+
+        $this->postJson('/api/ai/food-log/analyze', ['text' => 'raw chicken and grilled chicken'])
+            ->assertOk()
+            ->assertJsonPath('data.items.0.preparation', 'raw')
+            ->assertJsonPath('data.items.1.preparation', 'grilled');
+    }
+
     /* ------------------------------------------- is the match flagged? */
 
     /**

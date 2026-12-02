@@ -236,12 +236,31 @@ class FoodAnalyzer
          * "a banana and some almonds" is not a cooked meal.
          */
         $preparations = [];
-        foreach ($drafted as $i) {
+
+        /*
+         * The preparation ACTUALLY USED, per item, which is not always the one
+         * the model stated.
+         *
+         * Kept separately because the review screen now shows this to the
+         * member, and the two can differ: on the photo path an item the model
+         * could not call is looked up as `cooked` by the rule above. Emitting
+         * the raw answer would have put "we could not tell" on a row whose
+         * calories came from a cooked entry — a label that contradicts the
+         * number beside it, which is worse than no label at all.
+         *
+         * Keyed by index rather than by label, because two items in one meal
+         * can carry the same label and would otherwise overwrite each other.
+         */
+        $effective = [];
+
+        foreach ($drafted as $index => $i) {
             $stated = mb_strtolower(trim((string) ($i['preparation'] ?? 'unknown')));
 
             if ($stated === 'unknown' && $assumeCooked) {
                 $stated = 'cooked';
             }
+
+            $effective[$index] = $stated === '' ? 'unknown' : $stated;
 
             if ($stated !== 'unknown' && $stated !== '') {
                 $preparations[(string) $i['label']] = $stated;
@@ -257,7 +276,7 @@ class FoodAnalyzer
 
         $items = [];
 
-        foreach ($drafted as $item) {
+        foreach ($drafted as $index => $item) {
             $grams = max(0.0, (float) ($item['grams'] ?? 0));
             $hits  = $byLabel[(string) $item['label']] ?? [];
 
@@ -273,28 +292,28 @@ class FoodAnalyzer
                 'grams_estimate'    => $grams,
                 'confidence'        => (string) ($item['confidence'] ?? 'low'),
                 /*
-                 * Passed through so a wrong match is debuggable from the
-                 * response alone.
+                 * The preparation the lookup actually used — shown on the
+                 * review screen, and so load-bearing in two ways now.
                  *
-                 * THE REVIEW SCREEN DOES NOT SHOW THIS. The comment here used
-                 * to say "so the review screen could show it", which read as
-                 * a description of something that had been built: grep
-                 * `preparation` under frontend/src and there is not one hit,
-                 * not a component, not a type, not a locale key. Two
-                 * reviewers checked and found the same thing.
+                 * searchMany() uses it to pick between database entries,
+                 * which is why "fried eggs" lands on the fried egg row and
+                 * "raw chicken breast" on the raw one. That choice is a ~39%
+                 * calorie difference on a food the model identified perfectly
+                 * (chicken 119 raw against 165 roasted), and until this pass
+                 * it was invisible: the member saw the number without being
+                 * told which of the two it was.
                  *
-                 * It is still load-bearing where it is — searchMany() uses it
-                 * to steer the lookup, which is why "fried eggs" lands on the
-                 * fried egg row and "raw chicken breast" on the raw one — and
-                 * that is a ~39% calorie difference on a food the model
-                 * identified perfectly (chicken 119 raw against 165 roasted).
+                 * `$effective`, NOT `$item['preparation']` — see the note
+                 * where it is built. The photo path can look an item up as
+                 * cooked when the model said it could not tell, and the label
+                 * has to agree with the number it sits beside.
                  *
-                 * What is missing is that the member cannot SEE which
-                 * preparation was assumed, or change it. It is on the written
-                 * list of what this feature does not do yet. Decide it
-                 * deliberately; do not let this comment imply it is done.
+                 * Read-only on the screen. The member changes it by choosing
+                 * a different entry in "Which food", which is the control
+                 * that already exists; an editable preparation field that
+                 * re-ran the lookup would be a new feature.
                  */
-                'preparation'       => (string) ($item['preparation'] ?? 'unknown'),
+                'preparation'       => $effective[$index] ?? 'unknown',
                 /*
                  * The top match barely resembles what was drafted — half or
                  * fewer of the words of "wholemeal toast" appear in it. The

@@ -78,6 +78,17 @@ export interface DraftItem {
    * tokenising that ranks the matches, rather than re-implemented here.
    */
   match_uncertain?: boolean;
+  /**
+   * How the food was prepared, as a closed set the server guarantees:
+   * raw | cooked | boiled | fried | baked | grilled | unknown.
+   *
+   * This is what the DATABASE LOOKUP used, not necessarily what the model
+   * said — a photo of a plated meal looks an unknown item up as cooked. The
+   * review screen shows it read-only, because it decides which database
+   * entry the calories come from (chicken is 119 kcal/100 g raw and 165
+   * roasted) and the member could not previously see which one they had got.
+   */
+  preparation?: string;
   usda_matches: UsdaMatch[];
 }
 
@@ -108,6 +119,8 @@ export interface ReviewRow {
   confidence: DraftItem['confidence'];
   /** Carried from DraftItem.match_uncertain; see the note there. */
   uncertain?: boolean;
+  /** Carried from DraftItem.preparation; see the note there. Read-only. */
+  preparation?: string;
   /**
    * The member has chosen the food on this row themselves.
    *
